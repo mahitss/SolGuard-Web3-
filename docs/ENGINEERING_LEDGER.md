@@ -18,6 +18,7 @@ This ledger records milestone decisions, status, and verification evidence under
 | SG-M003.2 | TypeScript SDK & Next.js Console Integration | Complete (merged to `main`) |
 | SG-M004.1 | Merge SG-M003.2, CI SDK Tests & Base64 Transaction Decoder | Complete (merged to `main`) |
 | SG-M004.2 | End-to-End Base64 Decode Wiring (Gateway, SDK, Web) | Complete (merged to `main`) |
+| SG-M005.1 | Merge SG-M004.2, API Key Auth, Request Logging & Docker Packaging | Complete |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 
@@ -457,6 +458,72 @@ This ledger records milestone decisions, status, and verification evidence under
 - No component-level web test runner was added; web verification remains `pnpm typecheck` and `pnpm build`.
 - `DecodeEvaluateRequest` numeric/contract documentation still uses the existing JSON-number model; large `u64` exactness remains a future contract consideration.
 - SG-M004.2 was approved, fast-forward merged into `main` at `dcbbbf921c265d37dd1449489ac4bd1c10438385`, and pushed to `origin/main` on 2026-12-29.
+
+## SG-M005.1 — Merge SG-M004.2, API Key Auth, Request Logging & Docker Packaging
+
+**Status:** Complete
+
+**Date:** 2026-12-29
+
+**Branch:** `feat/sg-m005-1-auth-and-docker` (created from `main` at `5aaec42283991f3a40ae73a9e4dfd59a9d56c11d`; not merged into `main` and not pushed, per gated milestone instruction)
+
+**Prerequisite merge:** SG-M004.2 (`feat/sg-m004-2-wire-decode`, commit `dcbbbf921c265d37dd1449489ac4bd1c10438385`) had already been fast-forward merged into `main` at `dcbbbf9` and pushed to `origin/main` on 2026-12-29, with ledger commit `5aaec42` recording the merge/push. `git merge-base --is-ancestor feat/sg-m004-2-wire-decode main` returned 0 before branching, so no additional merge step was required.
+
+**Scope:** `gateway/internal/auth/` (new), `gateway/main.go`, `gateway/main_test.go`, `gateway/Dockerfile`, `gateway/.dockerignore`, `engine/Dockerfile`, `engine/.dockerignore`, `docker-compose.yml`, `.env.example`, and this ledger. `engine/src/`, `sdk/`, and `web/` were not modified. The gateway uses the Go standard library only; no new Go, npm, or Rust dependencies were added.
+
+**Delivered — Gateway API key authentication (`gateway/internal/auth/auth.go`, `gateway/main.go`):**
+
+- `API_KEYS_SHA256` accepts comma-separated lowercase 64-character hex SHA-256 digests of accepted API keys. When the variable is unset or empty, authentication is disabled to preserve local development ergonomics. Malformed configuration (wrong length, uppercase, non-hex characters, empty segments, trailing comma) fails startup with an error naming the env var and entry index, without echoing key material.
+- When enabled, `POST /v1/simulate` and `POST /v1/decode-evaluate` require an `X-API-Key` header whose SHA-256 digest matches one of the configured digests. `Authenticator.Authorize` computes SHA-256 once and compares against every configured digest with `crypto/subtle.ConstantTimeCompare`, accumulating the result without short-circuiting.
+- Missing or invalid keys receive `401 Unauthorized` with `{"error":{"code":"unauthorized","message":"Missing or invalid API key."}}` before body validation or engine forwarding. `GET /health` remains unauthenticated for liveness probes.
+- Request order in `handleEngineRoute`: opt-in CORS preflight (`OPTIONS` + allowed origin; no API key required and preflight advertises `Content-Type, X-API-Key`) → POST method check (`405`) → per-IP rate limiter (`429` + `Retry-After`) → API key authentication (`401`) → 1 MiB request cap and JSON-object check → engine call. Rate limiting before auth throttles key guessing by client IP.
+- `gateway/internal/auth/auth_test.go` covers parsing, disabled/nil behavior, single and multiple digest authorization, malformed digest rejection, and `NewFromEnv`. `gateway/main_test.go` adds tests for missing/invalid/empty keys on both protected routes with zero engine hits, auth-before-body-validation ordering, unauthenticated health, valid configured keys accepted on both routes, and CORS preflight without a key while 401 responses still carry the configured CORS header.
+
+**Delivered — Request ID & structured request logging (`gateway/main.go`):**
+
+- `withRequestLogging` wraps the entire route mux, so every response (`/health`, `/v1/simulate`, `/v1/decode-evaluate`, 404, 405, 413, 429, 401, engine errors, and preflight) receives an `X-Request-ID` header.
+- Safe incoming `X-Request-ID` values (1–128 characters from `[A-Za-z0-9._:-]`, trimmed) are preserved; absent or unsafe values (spaces, newlines, quotes, non-ASCII, overlong, other punctuation) are replaced with a generated 32-character lowercase hex ID from `crypto/rand`.
+- One newline-terminated JSON object is written per request containing exactly `method`, `path`, `status`, `duration_ms`, and `request_id`. Output goes to stdout in production (`LogWriter: os.Stdout` in `main`) and is serialized with a mutex; package tests default to `io.Discard` unless asserting logs. Headers, `X-API-Key`, request/response bodies, query strings, and engine error internals are never logged.
+- Tests cover exact log fields and statuses across routes, preserved and generated request IDs, sanitization/rejection of unsafe IDs (including verifying one log line per request), and absence of the API key, digest, and transaction payload from logs.
+
+**Delivered — Docker packaging (`engine/Dockerfile`, `gateway/Dockerfile`, `docker-compose.yml`):**
+
+- `engine/Dockerfile`: multi-stage build (`rust:1-slim` builder → `cargo build --release --locked`; `debian:bookworm-slim` runtime), creates system group/user `solguard` with UID/GID `10001`, copies only the release binary, `USER 10001:10001`, `EXPOSE 8080`, `ENTRYPOINT ["/usr/local/bin/solguard-engine"]`, `CMD ["--serve", "0.0.0.0:8080"]`.
+- `gateway/Dockerfile`: multi-stage build (`golang:1.27` builder → `CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w"`; `alpine:3.21` runtime), creates `solguard` user/group with UID/GID `10001`, copies only the static binary, `USER 10001:10001`, `EXPOSE 8080`, `ENTRYPOINT ["/usr/local/bin/gateway"]`.
+- `docker-compose.yml`: dedicated `solguard` bridge network; `engine` publishes no host ports (only `expose: "8080"`), while `gateway` maps `8080:8080` and receives `ENGINE_URL=http://engine:8080`, `PORT=8080`, and pass-through `API_KEYS_SHA256`, `ALLOWED_ORIGIN`, `RATE_LIMIT_REQUESTS`, `RATE_LIMIT_WINDOW` (empty defaults keep auth/CORS disabled and rate limits at defaults). `gateway` depends on `engine`. Both services run with `read_only: true`, `cap_drop: [ALL]`, and `no-new-privileges:true`.
+- `.dockerignore` files exclude `engine/target/` and local gateway binaries/test artifacts from build contexts. `.env.example` documents the commented `API_KEYS_SHA256` placeholder and digest generation hint, plus optional `ALLOWED_ORIGIN` and rate-limit settings.
+
+**Security controls:**
+
+- API keys are never stored in plaintext by the gateway; only lowercase hex SHA-256 digests are configured, compared with `subtle.ConstantTimeCompare` across all entries.
+- Missing/invalid keys are rejected before body parsing and engine forwarding; auth failures and all responses use the structured error envelope and include `X-Request-ID`.
+- Request logs contain no API keys, digests, headers, bodies, or query strings; incoming request IDs are strict-allowlisted before echo/logging to prevent header and log injection.
+- Both runtime images run as non-root UID/GID `10001`; compose drops all capabilities, enables `no-new-privileges`, uses read-only root filesystems, and does not expose the engine to the host.
+- `engine/src/`, `sdk/`, and `web/` are untouched; no new dependencies were added.
+
+**Verification evidence:**
+
+| Check | Working directory | Command | Result |
+| --- | --- | --- | --- |
+| Gateway tests | `gateway/` | `go test -count=1 -v ./...` | Pass — 4 packages, 64 top-level tests (64 subtests, 128 total runs), 0 failures |
+| Go static analysis | `gateway/` | `go vet ./...` | Pass — exit 0, no output |
+| Compose configuration | repository root | `docker compose config` | Pass — exit 0, valid normalized configuration |
+| Docker image builds | repository root | `docker compose build` | Pass — exit 0; `solguardweb3-engine:latest` (115 MB) and `solguardweb3-gateway:latest` (22.4 MB) built |
+| Runtime non-root users | repository root | `docker run --rm --entrypoint id solguardweb3-engine` / `solguardweb3-gateway` | Pass — both report `uid=10001(solguard) gid=10001(solguard)`; image config `User=10001:10001` |
+| Engine runtime smoke | repository root | `docker run --rm solguardweb3-engine --health` | Pass — `{"service":"solguard-engine","version":"0.1.0","status":"ok"}` |
+| Compose stack smoke | repository root | `docker compose up -d --no-build` with `API_KEYS_SHA256` set, then `curl` checks and `docker compose down` | Pass — `/health` 200 with `X-Request-Id`; unauthenticated `POST /v1/simulate` 401 `unauthorized`; authenticated `POST /v1/simulate` 200 `{"score":0,"severity":"Safe","findings":[]}`; gateway emitted one JSON access log line per request with no API key; engine had no host port mapping (`docker compose port engine 8080` returned `:0`); stack removed afterward |
+| Scope check | repository root | `git diff --name-only main...HEAD` | Only `gateway/`, `engine/Dockerfile`, `engine/.dockerignore`, `docker-compose.yml`, `.env.example`, and this ledger changed; `engine/src/`, `sdk/`, `web/` untouched |
+| Git cleanliness | repository root | `git status` | Clean after milestone commit |
+
+**Known limitations / deferred to Release Certification:**
+
+- No hosted deployment verification yet: images and compose are validated locally only; no remote registry push, production TLS termination, Kubernetes/managed deployment, or CI image build/publish pipeline.
+- No live Devnet/mainnet RPC simulation or `litesvm` execution; raw wire decoding still cannot infer live SOL balances, CPI calls, account owners, or closed-account rent, and versioned v0 transactions remain unsupported.
+- API keys are static SHA-256 digests with no key rotation tooling, per-key quotas/audit identity, OAuth/JWT, or secret-manager integration; clients must send `X-API-Key` over TLS in production, which is not terminated by these containers.
+- Request logging writes JSON access lines to stdout only (no log shipping/retention, metrics, tracing, or alerting), and rate limiting remains in-memory per gateway instance (not shared across replicas).
+- SDK and web console were intentionally not modified and do not send `X-API-Key` yet, so enabling auth requires clients to add the header or use a proxy.
+- No Docker healthchecks were added because the minimal runtime images intentionally omit `curl`/`wget`; compose uses `depends_on` without health-gated startup.
+- SG-M005.1 remains unmerged on `feat/sg-m005-1-auth-and-docker` and was not pushed per milestone instruction.
 
 ## Update protocol
 

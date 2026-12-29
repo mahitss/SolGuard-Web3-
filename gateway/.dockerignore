@@ -1,0 +1,6 @@
+gateway
+gateway.exe
+bin
+*.test
+coverage.out
+.git

@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -12,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mahitss/solguard/gateway/internal/auth"
 	"github.com/mahitss/solguard/gateway/internal/engine"
 	"github.com/mahitss/solguard/gateway/internal/ratelimit"
 )
@@ -864,6 +867,483 @@ func TestDecodeEvaluateUsesConfiguredCORS(t *testing.T) {
 	}
 	if got := preflightResponse.Header.Get("Access-Control-Allow-Origin"); got != allowedOrigin {
 		t.Fatalf("preflight Access-Control-Allow-Origin = %q, want %q", got, allowedOrigin)
+	}
+}
+
+func sha256Hex(value string) string {
+	sum := sha256.Sum256([]byte(value))
+	return hex.EncodeToString(sum[:])
+}
+
+func isGeneratedRequestID(value string) bool {
+	if len(value) != 32 {
+		return false
+	}
+	for _, char := range value {
+		if !((char >= '0' && char <= '9') || (char >= 'a' && char <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+func newTestEngineClient(t *testing.T, engineURL string) *engine.Client {
+	t.Helper()
+	client, err := engine.New(engineURL, time.Second)
+	if err != nil {
+		t.Fatalf("engine.New(%q): %v", engineURL, err)
+	}
+	return client
+}
+
+func newAuthGateway(t *testing.T, engineURL, keysRaw string, allowedOrigin string, logWriter io.Writer) *gateway {
+	t.Helper()
+	authenticator, err := auth.Parse(keysRaw)
+	if err != nil {
+		t.Fatalf("auth.Parse: %v", err)
+	}
+	return newGateway(gatewayConfig{
+		Engine:        newTestEngineClient(t, engineURL),
+		Limiter:       ratelimit.New(1000, time.Minute),
+		AllowedOrigin: allowedOrigin,
+		Auth:          authenticator,
+		LogWriter:     logWriter,
+	})
+}
+
+func doRequestWithKey(
+	t *testing.T,
+	client *http.Client,
+	method, url, body, apiKey, requestID, origin string,
+) (*http.Response, []byte) {
+	t.Helper()
+	var reader io.Reader
+	if body != "" {
+		reader = strings.NewReader(body)
+	}
+	request, err := http.NewRequest(method, url, reader)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	if method == http.MethodPost {
+		request.Header.Set("Content-Type", "application/json")
+	}
+	if apiKey != "" {
+		request.Header.Set("X-API-Key", apiKey)
+	}
+	if requestID != "" {
+		request.Header.Set("X-Request-ID", requestID)
+	}
+	if origin != "" {
+		request.Header.Set("Origin", origin)
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, url, err)
+	}
+	defer response.Body.Close()
+	responseBody, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatalf("read response body: %v", err)
+	}
+	return response, responseBody
+}
+
+func decodeRequestLogs(t *testing.T, logBuffer *bytes.Buffer) []map[string]any {
+	t.Helper()
+	raw := strings.TrimSuffix(logBuffer.String(), "\n")
+	if raw == "" {
+		return nil
+	}
+	lines := strings.Split(raw, "\n")
+	entries := make([]map[string]any, 0, len(lines))
+	for i, line := range lines {
+		var entry map[string]any
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			t.Fatalf("request log line %d is not valid JSON: %v (line=%q)", i+1, err, line)
+		}
+		entries = append(entries, entry)
+	}
+	return entries
+}
+
+func assertRequestLogEntry(
+	t *testing.T,
+	entry map[string]any,
+	wantMethod, wantPath string,
+	wantStatus int,
+	wantRequestID string,
+) {
+	t.Helper()
+	if len(entry) != 5 {
+		t.Fatalf("log entry has %d fields (%v), want exactly method, path, status, duration_ms, request_id", len(entry), entry)
+	}
+	if got := entry["method"]; got != wantMethod {
+		t.Fatalf("log method = %v, want %q", got, wantMethod)
+	}
+	if got := entry["path"]; got != wantPath {
+		t.Fatalf("log path = %v, want %q", got, wantPath)
+	}
+	status, ok := entry["status"].(float64)
+	if !ok || int(status) != wantStatus {
+		t.Fatalf("log status = %v, want %d", entry["status"], wantStatus)
+	}
+	duration, ok := entry["duration_ms"].(float64)
+	if !ok || duration < 0 {
+		t.Fatalf("log duration_ms = %v, want a non-negative number", entry["duration_ms"])
+	}
+	if got := entry["request_id"]; got != wantRequestID {
+		t.Fatalf("log request_id = %v, want %q", got, wantRequestID)
+	}
+}
+
+func TestAPIKeyAuthRejectsMissingAndInvalidKeys(t *testing.T) {
+	var engineHits atomic.Int64
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/health" {
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+			return
+		}
+		engineHits.Add(1)
+		_, _ = w.Write([]byte(cleanReport))
+	}))
+	defer mock.Close()
+
+	gw := newAuthGateway(t, mock.URL, sha256Hex("valid-api-key"), "", io.Discard)
+	gatewayServer := newTestGatewayServer(t, gw)
+	client := newTestHTTPClient()
+
+	protectedRoutes := []struct {
+		path    string
+		payload string
+	}{
+		{path: "/v1/simulate", payload: validJSONPayload},
+		{path: "/v1/decode-evaluate", payload: validDecodePayload},
+	}
+
+	for _, route := range protectedRoutes {
+		for name, apiKey := range map[string]string{
+			"missing":     "",
+			"invalid":     "wrong-api-key",
+			"empty-value": "   ",
+		} {
+			t.Run(route.path+"/"+name, func(t *testing.T) {
+				origin := ""
+				if name == "invalid" {
+					origin = "https://app.example"
+				}
+				response, body := doRequestWithKey(t, client, http.MethodPost, gatewayServer.URL+route.path, route.payload, apiKey, "", origin)
+				assertErrorResponse(t, response, body, http.StatusUnauthorized, "unauthorized")
+				if got := response.Header.Get("X-Request-ID"); !isGeneratedRequestID(got) {
+					t.Fatalf("X-Request-ID = %q, want generated 32-char hex id", got)
+				}
+				if strings.Contains(string(body), apiKey) && apiKey != "" {
+					t.Fatalf("401 body leaked the presented API key: %s", body)
+				}
+			})
+		}
+	}
+
+	t.Run("auth rejects before body validation", func(t *testing.T) {
+		response, body := doRequestWithKey(t, client, http.MethodPost, gatewayServer.URL+"/v1/simulate", `{`, "", "", "")
+		assertErrorResponse(t, response, body, http.StatusUnauthorized, "unauthorized")
+	})
+
+	if engineHits.Load() != 0 {
+		t.Fatalf("engine hits = %d, want 0 for unauthenticated requests", engineHits.Load())
+	}
+
+	t.Run("health remains unauthenticated", func(t *testing.T) {
+		response, body := doJSONRequest(t, client, http.MethodGet, gatewayServer.URL+"/health", "", "")
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("health status = %d, want 200 (body=%s)", response.StatusCode, body)
+		}
+		var payload healthResponse
+		if err := json.Unmarshal(body, &payload); err != nil {
+			t.Fatalf("health body is not JSON: %v (body=%q)", err, body)
+		}
+		if payload.Status != "ok" {
+			t.Fatalf("health status payload = %q, want ok", payload.Status)
+		}
+		if got := response.Header.Get("X-Request-ID"); !isGeneratedRequestID(got) {
+			t.Fatalf("health X-Request-ID = %q, want generated 32-char hex id", got)
+		}
+	})
+}
+
+func TestAPIKeyAuthAcceptsValidConfiguredKeys(t *testing.T) {
+	const (
+		firstKey  = "first-valid-api-key"
+		secondKey = "second-valid-api-key"
+	)
+	var engineHits atomic.Int64
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		engineHits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(cleanReport))
+	}))
+	defer mock.Close()
+
+	keys := sha256Hex(firstKey) + "," + sha256Hex(secondKey)
+	gw := newAuthGateway(t, mock.URL, keys, "", io.Discard)
+	gatewayServer := newTestGatewayServer(t, gw)
+	client := newTestHTTPClient()
+
+	routes := []struct {
+		path    string
+		payload string
+	}{
+		{path: "/v1/simulate", payload: validJSONPayload},
+		{path: "/v1/decode-evaluate", payload: validDecodePayload},
+	}
+
+	for _, apiKey := range []string{firstKey, secondKey} {
+		for _, route := range routes {
+			t.Run(apiKey+"/"+route.path, func(t *testing.T) {
+				response, body := doRequestWithKey(t, client, http.MethodPost, gatewayServer.URL+route.path, route.payload, apiKey, "client-request-123", "")
+				if response.StatusCode != http.StatusOK {
+					t.Fatalf("status = %d, want 200 (body=%s)", response.StatusCode, body)
+				}
+				if string(body) != cleanReport {
+					t.Fatalf("body = %q, want %q", body, cleanReport)
+				}
+				if got := response.Header.Get("X-Request-ID"); got != "client-request-123" {
+					t.Fatalf("X-Request-ID = %q, want preserved client-request-123", got)
+				}
+			})
+		}
+	}
+
+	if engineHits.Load() != int64(len(routes)*2) {
+		t.Fatalf("engine hits = %d, want %d", engineHits.Load(), len(routes)*2)
+	}
+}
+
+func TestAPIKeyAuthAllowsCORSPreflightAndAdvertisesAPIKeyHeader(t *testing.T) {
+	var engineHits atomic.Int64
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		engineHits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(cleanReport))
+	}))
+	defer mock.Close()
+
+	const allowedOrigin = "https://app.example"
+	gw := newAuthGateway(t, mock.URL, sha256Hex("valid-api-key"), allowedOrigin, io.Discard)
+	gatewayServer := newTestGatewayServer(t, gw)
+	client := newTestHTTPClient()
+
+	preflight, err := http.NewRequest(http.MethodOptions, gatewayServer.URL+"/v1/decode-evaluate", nil)
+	if err != nil {
+		t.Fatalf("new preflight request: %v", err)
+	}
+	preflight.Header.Set("Origin", allowedOrigin)
+	preflight.Header.Set("Access-Control-Request-Method", http.MethodPost)
+	preflight.Header.Set("Access-Control-Request-Headers", "Content-Type, X-API-Key")
+	response, err := client.Do(preflight)
+	if err != nil {
+		t.Fatalf("preflight request: %v", err)
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode != http.StatusNoContent {
+		t.Fatalf("preflight status = %d, want 204", response.StatusCode)
+	}
+	if got := response.Header.Get("Access-Control-Allow-Origin"); got != allowedOrigin {
+		t.Fatalf("preflight Access-Control-Allow-Origin = %q, want %q", got, allowedOrigin)
+	}
+	allowHeaders := response.Header.Get("Access-Control-Allow-Headers")
+	for _, header := range []string{"Content-Type", "X-API-Key"} {
+		if !strings.Contains(allowHeaders, header) {
+			t.Fatalf("Access-Control-Allow-Headers = %q, want %q", allowHeaders, header)
+		}
+	}
+	if got := response.Header.Get("X-Request-ID"); !isGeneratedRequestID(got) {
+		t.Fatalf("preflight X-Request-ID = %q, want generated 32-char hex id", got)
+	}
+	if engineHits.Load() != 0 {
+		t.Fatalf("engine hits = %d, want 0 for preflight", engineHits.Load())
+	}
+
+	unauthenticated, body := doRequestWithKey(t, client, http.MethodPost, gatewayServer.URL+"/v1/decode-evaluate", validDecodePayload, "", "", allowedOrigin)
+	assertErrorResponse(t, unauthenticated, body, http.StatusUnauthorized, "unauthorized")
+	if got := unauthenticated.Header.Get("Access-Control-Allow-Origin"); got != allowedOrigin {
+		t.Fatalf("401 Access-Control-Allow-Origin = %q, want %q", got, allowedOrigin)
+	}
+	if engineHits.Load() != 0 {
+		t.Fatalf("engine hits = %d, want 0 after rejected request", engineHits.Load())
+	}
+}
+
+func TestRequestLoggingRecordsSafeStructuredEntry(t *testing.T) {
+	const (
+		apiKey    = "super-secret-api-key"
+		requestID = "req-abc-123"
+	)
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(cleanReport))
+	}))
+	defer mock.Close()
+
+	var logBuffer bytes.Buffer
+	gw := newAuthGateway(t, mock.URL, sha256Hex(apiKey), "", &logBuffer)
+
+	request := httptest.NewRequest(http.MethodPost, "/v1/simulate", strings.NewReader(validJSONPayload))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("X-API-Key", apiKey)
+	request.Header.Set("X-Request-ID", requestID)
+	recorder := httptest.NewRecorder()
+
+	gw.routes().ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body=%s)", recorder.Code, recorder.Body.String())
+	}
+	if got := recorder.Header().Get("X-Request-ID"); got != requestID {
+		t.Fatalf("X-Request-ID = %q, want %q", got, requestID)
+	}
+
+	entries := decodeRequestLogs(t, &logBuffer)
+	if len(entries) != 1 {
+		t.Fatalf("request log lines = %d, want 1 (logs=%q)", len(entries), logBuffer.String())
+	}
+	assertRequestLogEntry(t, entries[0], http.MethodPost, "/v1/simulate", http.StatusOK, requestID)
+
+	logs := logBuffer.String()
+	if strings.Count(logs, "\n") != 1 {
+		t.Fatalf("request log = %q, want exactly one newline-terminated line", logs)
+	}
+	for _, secret := range []string{apiKey, sha256Hex(apiKey), "SignerPubkey111111111111111111111111111111", "X-API-Key", validJSONPayload} {
+		if strings.Contains(logs, secret) {
+			t.Fatalf("request log leaked sensitive value %q: %s", secret, logs)
+		}
+	}
+}
+
+func TestRequestLoggingCapturesStatusesAcrossRoutes(t *testing.T) {
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/health" {
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+			return
+		}
+		_, _ = w.Write([]byte(cleanReport))
+	}))
+	defer mock.Close()
+
+	var logBuffer bytes.Buffer
+	gw := newAuthGateway(t, mock.URL, sha256Hex("valid-api-key"), "", &logBuffer)
+	handler := gw.routes()
+
+	requests := []struct {
+		method    string
+		path      string
+		body      string
+		apiKey    string
+		requestID string
+		want      int
+	}{
+		{method: http.MethodGet, path: "/health", requestID: "health-1", want: http.StatusOK},
+		{method: http.MethodPost, path: "/v1/decode-evaluate", body: validDecodePayload, requestID: "unauth-2", want: http.StatusUnauthorized},
+		{method: http.MethodGet, path: "/does-not-exist", requestID: "missing-3", want: http.StatusNotFound},
+		{method: http.MethodGet, path: "/v1/simulate", requestID: "method-4", want: http.StatusMethodNotAllowed},
+		{method: http.MethodPost, path: "/v1/simulate", body: `{`, apiKey: "valid-api-key", requestID: "badjson-5", want: http.StatusBadRequest},
+		{method: http.MethodPost, path: "/v1/decode-evaluate", body: validDecodePayload, apiKey: "valid-api-key", requestID: "decode-6", want: http.StatusOK},
+	}
+
+	for i, testCase := range requests {
+		var reader io.Reader
+		if testCase.body != "" {
+			reader = strings.NewReader(testCase.body)
+		}
+		request := httptest.NewRequest(testCase.method, testCase.path, reader)
+		if testCase.method == http.MethodPost {
+			request.Header.Set("Content-Type", "application/json")
+		}
+		if testCase.apiKey != "" {
+			request.Header.Set("X-API-Key", testCase.apiKey)
+		}
+		request.Header.Set("X-Request-ID", testCase.requestID)
+		recorder := httptest.NewRecorder()
+
+		handler.ServeHTTP(recorder, request)
+
+		if recorder.Code != testCase.want {
+			t.Fatalf("request %d %s %s status = %d, want %d (body=%s)", i, testCase.method, testCase.path, recorder.Code, testCase.want, recorder.Body.String())
+		}
+		if got := recorder.Header().Get("X-Request-ID"); got != testCase.requestID {
+			t.Fatalf("request %d X-Request-ID = %q, want %q", i, got, testCase.requestID)
+		}
+	}
+
+	entries := decodeRequestLogs(t, &logBuffer)
+	if len(entries) != len(requests) {
+		t.Fatalf("request log lines = %d, want %d", len(entries), len(requests))
+	}
+	for i, testCase := range requests {
+		assertRequestLogEntry(t, entries[i], testCase.method, testCase.path, testCase.want, testCase.requestID)
+	}
+}
+
+func TestRequestIDPreservedWhenSafeAndRegeneratedWhenInvalid(t *testing.T) {
+	var logBuffer bytes.Buffer
+	gw := newAuthGateway(t, "http://127.0.0.1:1", "", "", &logBuffer)
+	handler := gw.routes()
+
+	const validID = "Trace-ID_123.abc:9"
+	validRequest := httptest.NewRequest(http.MethodGet, "/does-not-exist", nil)
+	validRequest.Header.Set("X-Request-ID", validID)
+	validRecorder := httptest.NewRecorder()
+	handler.ServeHTTP(validRecorder, validRequest)
+	if got := validRecorder.Header().Get("X-Request-ID"); got != validID {
+		t.Fatalf("safe incoming X-Request-ID = %q, want preserved %q", got, validID)
+	}
+
+	longID := strings.Repeat("a", 129)
+	invalidCases := map[string]string{
+		"absent":     "",
+		"spaces":     "contains space",
+		"newline":    "line\nbreak",
+		"quote":      `quote"break`,
+		"too-long":   longID,
+		"non-ascii":  "request-é",
+		"header-sep": "trace;drop",
+	}
+	for name, candidate := range invalidCases {
+		t.Run(name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodGet, "/does-not-exist", nil)
+			if candidate != "" {
+				request.Header.Set("X-Request-ID", candidate)
+			}
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, request)
+
+			generated := recorder.Header().Get("X-Request-ID")
+			if !isGeneratedRequestID(generated) {
+				t.Fatalf("X-Request-ID = %q, want generated 32-char lowercase hex id", generated)
+			}
+			if generated == candidate {
+				t.Fatalf("generated X-Request-ID %q must differ from rejected incoming value", generated)
+			}
+		})
+	}
+
+	entries := decodeRequestLogs(t, &logBuffer)
+	wantEntries := 1 + len(invalidCases)
+	if len(entries) != wantEntries {
+		t.Fatalf("request log lines = %d, want %d (raw logs must stay one line per request)", len(entries), wantEntries)
+	}
+	assertRequestLogEntry(t, entries[0], http.MethodGet, "/does-not-exist", http.StatusNotFound, validID)
+	for i, entry := range entries[1:] {
+		requestID, ok := entry["request_id"].(string)
+		if !ok || !isGeneratedRequestID(requestID) {
+			t.Fatalf("invalid-case log %d request_id = %v, want generated 32-char hex id", i, entry["request_id"])
+		}
+	}
+	if strings.Contains(logBuffer.String(), "line\nbreak") || strings.Contains(logBuffer.String(), "contains space") {
+		t.Fatalf("request log retained rejected incoming identifier: %q", logBuffer.String())
 	}
 }
 

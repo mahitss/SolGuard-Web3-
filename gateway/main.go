@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -13,8 +15,10 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/mahitss/solguard/gateway/internal/auth"
 	"github.com/mahitss/solguard/gateway/internal/engine"
 	"github.com/mahitss/solguard/gateway/internal/ratelimit"
 )
@@ -53,12 +57,17 @@ type gatewayConfig struct {
 	Engine        *engine.Client
 	Limiter       *ratelimit.Limiter
 	AllowedOrigin string
+	Auth          *auth.Authenticator
+	LogWriter     io.Writer
 }
 
 type gateway struct {
 	engine        *engine.Client
 	limiter       *ratelimit.Limiter
 	allowedOrigin string
+	auth          *auth.Authenticator
+	logMu         sync.Mutex
+	logWriter     io.Writer
 }
 
 func newGateway(cfg gatewayConfig) *gateway {
@@ -66,30 +75,36 @@ func newGateway(cfg gatewayConfig) *gateway {
 	if limiter == nil {
 		limiter = ratelimit.New(ratelimit.DefaultLimit, ratelimit.DefaultWindow)
 	}
+	logWriter := cfg.LogWriter
+	if logWriter == nil {
+		logWriter = io.Discard
+	}
 
 	return &gateway{
 		engine:        cfg.Engine,
 		limiter:       limiter,
 		allowedOrigin: strings.TrimSpace(cfg.AllowedOrigin),
+		auth:          cfg.Auth,
+		logWriter:     logWriter,
 	}
 }
 
 // newMux keeps the original default handler constructor for health checks and
 // tests that do not need custom dependencies.
-func newMux() *http.ServeMux {
+func newMux() http.Handler {
 	return newGateway(gatewayConfig{
 		Engine:  engine.NewDefault(),
 		Limiter: ratelimit.New(ratelimit.DefaultLimit, ratelimit.DefaultWindow),
 	}).routes()
 }
 
-func (g *gateway) routes() *http.ServeMux {
+func (g *gateway) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", g.handleHealth)
 	mux.HandleFunc("/v1/simulate", g.handleSimulate)
 	mux.HandleFunc("/v1/decode-evaluate", g.handleDecodeEvaluate)
 	mux.HandleFunc("/", g.handleNotFound)
-	return mux
+	return g.withRequestLogging(mux)
 }
 
 func (g *gateway) handleNotFound(w http.ResponseWriter, r *http.Request) {
@@ -152,7 +167,7 @@ func (g *gateway) handleEngineRoute(w http.ResponseWriter, r *http.Request, rout
 
 	if r.Method == http.MethodOptions && corsAllowed {
 		w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-API-Key")
 		w.Header().Set("Access-Control-Max-Age", "600")
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -172,6 +187,11 @@ func (g *gateway) handleEngineRoute(w http.ResponseWriter, r *http.Request, rout
 		}
 		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
 		writeError(w, http.StatusTooManyRequests, "rate_limited", "Too many requests; retry later.")
+		return
+	}
+
+	if g.auth.Enabled() && !g.auth.Authorize(r.Header.Get("X-API-Key")) {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "Missing or invalid API key.")
 		return
 	}
 
@@ -217,6 +237,115 @@ func (g *gateway) handleEngineRoute(w http.ResponseWriter, r *http.Request, rout
 	}
 
 	writeRawJSON(w, result.StatusCode, result.Body)
+}
+
+const (
+	requestIDHeader        = "X-Request-ID"
+	maxRequestIDLength     = 128
+	generatedRequestIDSize = 16
+)
+
+type requestIDContextKey struct{}
+
+type requestLogEntry struct {
+	Method     string `json:"method"`
+	Path       string `json:"path"`
+	Status     int    `json:"status"`
+	DurationMS int64  `json:"duration_ms"`
+	RequestID  string `json:"request_id"`
+}
+
+type statusRecorder struct {
+	http.ResponseWriter
+	status      int
+	wroteHeader bool
+}
+
+func (r *statusRecorder) WriteHeader(status int) {
+	if r.wroteHeader {
+		return
+	}
+	r.status = status
+	r.wroteHeader = true
+	r.ResponseWriter.WriteHeader(status)
+}
+
+func (r *statusRecorder) Write(body []byte) (int, error) {
+	if !r.wroteHeader {
+		r.WriteHeader(http.StatusOK)
+	}
+	return r.ResponseWriter.Write(body)
+}
+
+// sanitizeRequestID accepts only bounded, header-safe identifier characters so
+// client input cannot inject log lines or response headers. Invalid values are
+// discarded and replaced with a generated identifier.
+func sanitizeRequestID(candidate string) string {
+	candidate = strings.TrimSpace(candidate)
+	if len(candidate) == 0 || len(candidate) > maxRequestIDLength {
+		return ""
+	}
+	for i := 0; i < len(candidate); i++ {
+		char := candidate[i]
+		switch {
+		case char >= 'a' && char <= 'z':
+		case char >= 'A' && char <= 'Z':
+		case char >= '0' && char <= '9':
+		case char == '-', char == '_', char == '.', char == ':':
+		default:
+			return ""
+		}
+	}
+	return candidate
+}
+
+func generateRequestID() string {
+	random := make([]byte, generatedRequestIDSize)
+	if _, err := rand.Read(random); err == nil {
+		return hex.EncodeToString(random)
+	}
+	return strconv.FormatInt(time.Now().UnixNano(), 16)
+}
+
+// withRequestLogging assigns or preserves a sanitized X-Request-ID, echoes it
+// on every response, and emits one structured JSON access log line per request.
+// API keys, headers, and request/response bodies are never logged.
+func (g *gateway) withRequestLogging(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requestID := sanitizeRequestID(r.Header.Get(requestIDHeader))
+		if requestID == "" {
+			requestID = generateRequestID()
+		}
+		w.Header().Set(requestIDHeader, requestID)
+		r = r.WithContext(context.WithValue(r.Context(), requestIDContextKey{}, requestID))
+
+		recorder := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		started := time.Now()
+		next.ServeHTTP(recorder, r)
+
+		g.logRequest(requestLogEntry{
+			Method:     r.Method,
+			Path:       r.URL.Path,
+			Status:     recorder.status,
+			DurationMS: time.Since(started).Milliseconds(),
+			RequestID:  requestID,
+		})
+	})
+}
+
+func (g *gateway) logRequest(entry requestLogEntry) {
+	line, err := json.Marshal(entry)
+	if err != nil {
+		return
+	}
+	line = append(line, '\n')
+
+	g.logMu.Lock()
+	_, writeErr := g.logWriter.Write(line)
+	g.logMu.Unlock()
+	if writeErr != nil {
+		log.Printf("%s: write request log: %v", serviceName, writeErr)
+	}
 }
 
 func (g *gateway) applyCORS(w http.ResponseWriter, r *http.Request) bool {
@@ -351,10 +480,17 @@ func main() {
 		log.Fatalf("%s: %v", serviceName, err)
 	}
 
+	authenticator, err := auth.NewFromEnv()
+	if err != nil {
+		log.Fatalf("%s: %v", serviceName, err)
+	}
+
 	gw := newGateway(gatewayConfig{
 		Engine:        engineClient,
 		Limiter:       ratelimit.New(limit, window),
 		AllowedOrigin: os.Getenv("ALLOWED_ORIGIN"),
+		Auth:          authenticator,
+		LogWriter:     os.Stdout,
 	})
 	server := newHTTPServer(":"+port, gw.routes())
 

@@ -1,0 +1,43 @@
+services:
+  engine:
+    build:
+      context: ./engine
+      dockerfile: Dockerfile
+    expose:
+      - "8080"
+    networks:
+      - solguard
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+  gateway:
+    build:
+      context: ./gateway
+      dockerfile: Dockerfile
+    environment:
+      ENGINE_URL: http://engine:8080
+      PORT: "8080"
+      API_KEYS_SHA256: "${API_KEYS_SHA256:-}"
+      ALLOWED_ORIGIN: "${ALLOWED_ORIGIN:-}"
+      RATE_LIMIT_REQUESTS: "${RATE_LIMIT_REQUESTS:-}"
+      RATE_LIMIT_WINDOW: "${RATE_LIMIT_WINDOW:-}"
+    ports:
+      - "8080:8080"
+    depends_on:
+      - engine
+    networks:
+      - solguard
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+networks:
+  solguard:
+    driver: bridge
