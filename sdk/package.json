@@ -2,7 +2,7 @@
   "name": "@solguard/sdk",
   "version": "0.1.0",
   "private": true,
-  "description": "TypeScript client wrapper for the SolGuard API (scaffold)",
+  "description": "Typed TypeScript HTTP client for the SolGuard gateway",
   "type": "module",
   "exports": {
     ".": {
@@ -12,7 +12,8 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "pnpm run build && node --test test/client.test.mjs"
   },
   "devDependencies": {
     "typescript": "7.1.2"

@@ -15,8 +15,12 @@
     "moduleResolution": "bundler",
     "resolveJsonModule": true,
     "isolatedModules": true,
+    "allowImportingTsExtensions": true,
     "jsx": "react-jsx",
     "incremental": true,
+    "paths": {
+      "@solguard/sdk": ["../sdk/src/index.ts"]
+    },
     "plugins": [
       {
         "name": "next"

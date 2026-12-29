@@ -1,7 +1,23 @@
-/**
- * SolGuard SDK scaffold (SG-M001.1).
- *
- * Client methods, request types, and gateway transport will be added in later
- * milestones. This milestone only exposes the package version.
- */
+export {
+  DEFAULT_GATEWAY_URL,
+  DEFAULT_TIMEOUT_MS,
+  SolGuardApiError,
+  SolGuardClient,
+} from "./client.ts";
+export type { SolGuardClientOptions } from "./client.ts";
+export type {
+  AuthorityType,
+  ClosedAccount,
+  CpiCall,
+  EvaluateRequest,
+  GatewayErrorDetail,
+  GatewayErrorResponse,
+  HealthResponse,
+  InstructionSummary,
+  RiskFinding,
+  RiskReport,
+  RiskSeverity,
+  SimulationSnapshot,
+} from "./types.ts";
+
 export const SDK_VERSION = "0.1.0" as const;

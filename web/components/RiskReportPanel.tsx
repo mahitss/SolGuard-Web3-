@@ -1,0 +1,290 @@
+import type { RiskReport } from "@solguard/sdk";
+import type { ConsoleApiError } from "../lib/gateway";
+import { SeverityBadge, severityBarClass } from "./SeverityBadge";
+import { Spinner } from "./Spinner";
+
+interface RiskReportPanelProps {
+  report: RiskReport | null;
+  error: ConsoleApiError | null;
+  loading: boolean;
+  lastRunAt: string | null;
+}
+
+function errorHint(error: ConsoleApiError): string {
+  if (error.status === 0) {
+    if (error.code === "timeout") {
+      return "The client timed out before the gateway responded. Confirm the gateway is running and reachable at the configured URL.";
+    }
+    if (
+      error.code === "invalid_base_url" ||
+      error.code === "invalid_timeout" ||
+      error.code === "fetch_unavailable"
+    ) {
+      return "Fix NEXT_PUBLIC_GATEWAY_URL so it points to a valid http(s) gateway URL, then reload the console.";
+    }
+    return "The gateway could not be reached. Start the gateway and confirm NEXT_PUBLIC_GATEWAY_URL points to it, then run the simulation again.";
+  }
+  switch (error.status) {
+    case 400:
+      return "The request was rejected. Check required snapshot fields, enum values, and numeric ranges against the EvaluateRequest contract.";
+    case 413:
+      return "The request body is larger than the gateway's 1 MiB limit. Reduce the JSON payload.";
+    case 429:
+      return "The gateway rate limit was exceeded. Wait for the sliding window to reset before retrying.";
+    case 502:
+      return "The gateway could not obtain a valid response from the engine. Check that the engine is running and reachable from the gateway.";
+    case 504:
+      return "The engine did not answer within the gateway timeout. Retry once the engine is responsive.";
+    default:
+      return "The gateway returned an error. Review the status code and error code, then retry.";
+  }
+}
+
+function EmptyState() {
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-slate-800 px-6 py-14 text-center">
+      <div className="flex h-11 w-11 items-center justify-center rounded-full border border-slate-700 bg-slate-900 text-slate-400">
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          className="h-5 w-5"
+          aria-hidden="true"
+        >
+          <path
+            d="M12 3l7 3v5c0 4.5-2.8 7.8-7 10-4.2-2.2-7-5.5-7-10V6l7-3z"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M9.5 12h5M12 9.5v5"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+          />
+        </svg>
+      </div>
+      <p className="text-sm font-medium text-slate-200">No simulation yet</p>
+      <p className="max-w-xs text-sm leading-6 text-slate-500">
+        Choose a preset or edit the EvaluateRequest JSON, then run the
+        simulation. A report appears only after the live gateway responds.
+      </p>
+    </div>
+  );
+}
+
+function LoadingState() {
+  return (
+    <div className="flex flex-col gap-5" role="status" aria-live="polite">
+      <div className="flex items-center gap-3 text-sm text-slate-300">
+        <Spinner className="h-4 w-4 text-emerald-400" />
+        Evaluating snapshot through the gateway…
+      </div>
+      <div className="h-28 animate-pulse rounded-xl border border-slate-800 bg-slate-800/40" />
+      <div className="flex flex-col gap-3">
+        <div className="h-20 animate-pulse rounded-xl border border-slate-800 bg-slate-800/30" />
+        <div className="h-20 animate-pulse rounded-xl border border-slate-800 bg-slate-800/20" />
+      </div>
+      <p className="text-xs leading-5 text-slate-500">
+        Waiting for the Rust engine. No cached or placeholder results are shown.
+      </p>
+    </div>
+  );
+}
+
+function ErrorState({ error }: { error: ConsoleApiError }) {
+  return (
+    <div
+      role="alert"
+      className="flex flex-col gap-4 rounded-xl border border-red-500/40 bg-red-950/30 p-5"
+    >
+      <div className="flex items-start gap-3">
+        <span
+          className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-red-500/40 bg-red-500/10 font-mono text-sm font-bold text-red-300"
+          aria-hidden="true"
+        >
+          !
+        </span>
+        <div className="min-w-0">
+          <p className="text-sm font-semibold text-red-200">Simulation failed</p>
+          <p className="mt-1 break-words text-sm leading-6 text-red-100/85">
+            {error.message}
+          </p>
+        </div>
+      </div>
+
+      <dl className="grid gap-3 rounded-lg border border-red-500/20 bg-slate-950/50 p-4 sm:grid-cols-2">
+        <div className="min-w-0">
+          <dt className="text-[11px] font-semibold uppercase tracking-[0.14em] text-red-300/70">
+            Status code
+          </dt>
+          <dd className="mt-1 font-mono text-sm text-red-100">
+            {error.status === 0 ? "0 · no HTTP response" : error.status}
+          </dd>
+        </div>
+        <div className="min-w-0">
+          <dt className="text-[11px] font-semibold uppercase tracking-[0.14em] text-red-300/70">
+            Error code
+          </dt>
+          <dd className="mt-1 break-all font-mono text-sm text-red-100">
+            {error.code}
+          </dd>
+        </div>
+      </dl>
+
+      <p className="text-xs leading-5 text-slate-400">{errorHint(error)}</p>
+    </div>
+  );
+}
+
+function ReportState({ report }: { report: RiskReport }) {
+  const clampedScore = Math.min(100, Math.max(0, report.score));
+  const findingCount = report.findings.length;
+
+  return (
+    <div className="flex flex-col gap-6">
+      <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-5">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500">
+              Risk score
+            </p>
+            <div className="mt-1 flex items-baseline gap-2">
+              <span className="font-mono text-5xl font-semibold leading-none tracking-tight text-white">
+                {report.score}
+              </span>
+              <span className="font-mono text-sm text-slate-500">/ 100</span>
+            </div>
+          </div>
+          <div className="flex flex-col items-start gap-2 sm:items-end">
+            <SeverityBadge severity={report.severity} />
+            <span className="text-xs text-slate-500">Severity band</span>
+          </div>
+        </div>
+
+        <div className="mt-5">
+          <div
+            className="h-2 w-full overflow-hidden rounded-full bg-slate-800"
+            role="progressbar"
+            aria-valuenow={clampedScore}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-label={`Risk score ${clampedScore} of 100`}
+          >
+            <div
+              className={`h-full rounded-full ${severityBarClass(report.severity)}`}
+              style={{ width: `${clampedScore}%` }}
+            />
+          </div>
+          <div className="mt-1.5 flex justify-between font-mono text-[11px] text-slate-600">
+            <span>0 · Safe</span>
+            <span>25 · Caution</span>
+            <span>65 · CriticalBlock</span>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <h3 className="text-sm font-semibold text-slate-200">Findings</h3>
+          <span className="rounded-full border border-slate-700 bg-slate-900 px-2.5 py-0.5 font-mono text-xs text-slate-300">
+            {findingCount}
+          </span>
+        </div>
+
+        {findingCount === 0 ? (
+          <div className="rounded-xl border border-dashed border-emerald-400/25 bg-emerald-400/5 px-5 py-8 text-center">
+            <p className="text-sm font-medium text-emerald-300">
+              No rule violations detected.
+            </p>
+            <p className="mt-1 text-xs text-slate-500">
+              The engine returned zero findings for this snapshot.
+            </p>
+          </div>
+        ) : (
+          <ol className="flex flex-col gap-3">
+            {report.findings.map((finding, index) => (
+              <li
+                key={`${finding.rule_id}-${index}`}
+                className="rounded-xl border border-slate-800 bg-slate-950/50 p-4"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <span className="font-mono text-[11px] text-slate-500">
+                      #{index + 1}
+                    </span>
+                    <code className="break-all rounded bg-slate-800/80 px-1.5 py-0.5 font-mono text-[11px] text-sky-300">
+                      {finding.rule_id}
+                    </code>
+                  </div>
+                  <span className="shrink-0 rounded-full border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono text-xs font-semibold text-slate-200">
+                    {finding.score_impact > 0
+                      ? `+${finding.score_impact}`
+                      : finding.score_impact}{" "}
+                    pts
+                  </span>
+                </div>
+                <p className="mt-2 text-sm font-semibold text-slate-100">
+                  {finding.title}
+                </p>
+                <p className="mt-1.5 break-words text-sm leading-6 text-slate-400">
+                  {finding.reason}
+                </p>
+              </li>
+            ))}
+          </ol>
+        )}
+      </div>
+
+      <p className="border-t border-slate-800/80 pt-4 text-xs leading-5 text-slate-500">
+        Deterministic evaluation of the submitted snapshot by the Rust risk
+        engine. This is not an on-chain transaction simulation.
+      </p>
+    </div>
+  );
+}
+
+export function RiskReportPanel({
+  report,
+  error,
+  loading,
+  lastRunAt,
+}: RiskReportPanelProps) {
+  return (
+    <section
+      aria-labelledby="report-heading"
+      className="flex flex-col rounded-2xl border border-slate-800 bg-slate-900/50"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-5 py-4 sm:px-6">
+        <div>
+          <h2
+            id="report-heading"
+            className="text-sm font-semibold uppercase tracking-[0.14em] text-slate-300"
+          >
+            Risk Report
+          </h2>
+          <p className="mt-0.5 text-xs text-slate-500">
+            Live response from POST /v1/simulate
+          </p>
+        </div>
+        {report && !loading && lastRunAt ? (
+          <span className="text-xs text-slate-500">
+            Completed {lastRunAt}
+          </span>
+        ) : null}
+      </div>
+
+      <div className="flex flex-1 flex-col p-5 sm:p-6">
+        {loading ? (
+          <LoadingState />
+        ) : error ? (
+          <ErrorState error={error} />
+        ) : report ? (
+          <ReportState report={report} />
+        ) : (
+          <EmptyState />
+        )}
+      </div>
+    </section>
+  );
+}

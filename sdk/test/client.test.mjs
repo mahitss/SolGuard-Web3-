@@ -1,0 +1,321 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  DEFAULT_GATEWAY_URL,
+  SolGuardApiError,
+  SolGuardClient,
+} from "../dist/index.js";
+
+const SAMPLE_REQUEST = {
+  snapshot: {
+    signer_pubkey: "11111111111111111111111111111111",
+    pre_sol_lamports: 1_000_000_000,
+    post_sol_lamports: 1_000_000_000,
+    has_incoming_asset_swap: false,
+    instructions: [],
+    cpi_calls: [],
+    closed_token_accounts: [],
+  },
+  allowlist: [],
+};
+
+const SAFE_REPORT = {
+  score: 0,
+  severity: "Safe",
+  findings: [],
+};
+
+function jsonResponse(body, status = 200, headers = {}) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json", ...headers },
+  });
+}
+
+test("simulate() posts the request and returns a validated RiskReport", async () => {
+  let capturedUrl;
+  let capturedInit;
+  const client = new SolGuardClient({
+    baseUrl: "http://gateway.test:8080/",
+    timeoutMs: 5000,
+    fetch: async (url, init) => {
+      capturedUrl = url;
+      capturedInit = init;
+      return jsonResponse(SAFE_REPORT);
+    },
+  });
+
+  const report = await client.simulate(SAMPLE_REQUEST);
+
+  assert.equal(capturedUrl, "http://gateway.test:8080/v1/simulate");
+  assert.equal(capturedInit.method, "POST");
+  assert.equal(capturedInit.headers["Content-Type"], "application/json");
+  assert.equal(capturedInit.headers.Accept, "application/json");
+  assert.equal(capturedInit.body, JSON.stringify(SAMPLE_REQUEST));
+  assert.ok(capturedInit.signal instanceof AbortSignal);
+  assert.deepEqual(report, SAFE_REPORT);
+});
+
+test("health() calls GET /health and returns the health payload", async () => {
+  let capturedUrl;
+  let capturedInit;
+  const client = new SolGuardClient({
+    baseUrl: "http://gateway.test:8080",
+    fetch: async (url, init) => {
+      capturedUrl = url;
+      capturedInit = init;
+      return jsonResponse({
+        service: "solguard-gateway",
+        status: "ok",
+        engine: "ok",
+      });
+    },
+  });
+
+  const health = await client.health();
+
+  assert.equal(capturedUrl, "http://gateway.test:8080/health");
+  assert.equal(capturedInit.method, "GET");
+  assert.equal(capturedInit.body, undefined);
+  assert.equal(capturedInit.headers["Content-Type"], undefined);
+  assert.deepEqual(health, {
+    service: "solguard-gateway",
+    status: "ok",
+    engine: "ok",
+  });
+});
+
+test("simulate() surfaces a 429 rate-limit error with status and gateway code", async () => {
+  const client = new SolGuardClient({
+    baseUrl: "http://gateway.test:8080",
+    fetch: async () =>
+      jsonResponse(
+        {
+          error: {
+            code: "rate_limited",
+            message: "Rate limit exceeded. Retry later.",
+          },
+        },
+        429,
+        { "Retry-After": "12" },
+      ),
+  });
+
+  await assert.rejects(
+    () => client.simulate(SAMPLE_REQUEST),
+    (error) => {
+      assert.ok(error instanceof SolGuardApiError);
+      assert.equal(error.name, "SolGuardApiError");
+      assert.equal(error.status, 429);
+      assert.equal(error.code, "rate_limited");
+      assert.equal(error.message, "Rate limit exceeded. Retry later.");
+      return true;
+    },
+  );
+});
+
+test("simulate() surfaces a 502 engine error with status and gateway code", async () => {
+  const client = new SolGuardClient({
+    baseUrl: "http://gateway.test:8080",
+    fetch: async () =>
+      jsonResponse(
+        {
+          error: {
+            code: "engine_unavailable",
+            message: "The risk engine is currently unavailable.",
+          },
+        },
+        502,
+      ),
+  });
+
+  await assert.rejects(
+    () => client.simulate(SAMPLE_REQUEST),
+    (error) => {
+      assert.ok(error instanceof SolGuardApiError);
+      assert.equal(error.status, 502);
+      assert.equal(error.code, "engine_unavailable");
+      assert.equal(error.message, "The risk engine is currently unavailable.");
+      return true;
+    },
+  );
+});
+
+test("simulate() rejects an invalid JSON success response", async () => {
+  const client = new SolGuardClient({
+    baseUrl: "http://gateway.test:8080",
+    fetch: async () => new Response("not-json", { status: 200 }),
+  });
+
+  await assert.rejects(
+    () => client.simulate(SAMPLE_REQUEST),
+    (error) => {
+      assert.ok(error instanceof SolGuardApiError);
+      assert.equal(error.status, 200);
+      assert.equal(error.code, "invalid_response");
+      return true;
+    },
+  );
+});
+
+test("simulate() rejects a JSON response that does not match RiskReport", async () => {
+  const client = new SolGuardClient({
+    baseUrl: "http://gateway.test:8080",
+    fetch: async () =>
+      jsonResponse({ score: 150, severity: "Unknown", findings: "nope" }),
+  });
+
+  await assert.rejects(
+    () => client.simulate(SAMPLE_REQUEST),
+    (error) => {
+      assert.ok(error instanceof SolGuardApiError);
+      assert.equal(error.status, 200);
+      assert.equal(error.code, "invalid_response");
+      return true;
+    },
+  );
+});
+
+test("simulate() aborts on timeout and throws a typed timeout error", async () => {
+  let aborted = false;
+  const client = new SolGuardClient({
+    baseUrl: "http://gateway.test:8080",
+    timeoutMs: 25,
+    fetch: (_url, init) =>
+      new Promise((_resolve, reject) => {
+        init.signal.addEventListener("abort", () => {
+          aborted = true;
+          const abortError = new Error("The operation was aborted.");
+          abortError.name = "AbortError";
+          reject(abortError);
+        });
+      }),
+  });
+
+  await assert.rejects(
+    () => client.simulate(SAMPLE_REQUEST),
+    (error) => {
+      assert.ok(error instanceof SolGuardApiError);
+      assert.equal(error.status, 0);
+      assert.equal(error.code, "timeout");
+      assert.match(error.message, /timed out/);
+      return true;
+    },
+  );
+  assert.equal(aborted, true);
+});
+
+test("simulate() maps transport failure to a typed network error", async () => {
+  const client = new SolGuardClient({
+    baseUrl: "http://gateway.test:8080",
+    fetch: async () => {
+      throw new TypeError("fetch failed");
+    },
+  });
+
+  await assert.rejects(
+    () => client.simulate(SAMPLE_REQUEST),
+    (error) => {
+      assert.ok(error instanceof SolGuardApiError);
+      assert.equal(error.status, 0);
+      assert.equal(error.code, "network_error");
+      return true;
+    },
+  );
+});
+
+test("non-JSON gateway error responses become typed invalid_response errors", async () => {
+  const client = new SolGuardClient({
+    baseUrl: "http://gateway.test:8080",
+    fetch: async () => new Response("upstream exploded", { status: 503 }),
+  });
+
+  await assert.rejects(
+    () => client.simulate(SAMPLE_REQUEST),
+    (error) => {
+      assert.ok(error instanceof SolGuardApiError);
+      assert.equal(error.status, 503);
+      assert.equal(error.code, "invalid_response");
+      return true;
+    },
+  );
+});
+
+test("JSON error responses without a structured envelope become http_error values", async () => {
+  const client = new SolGuardClient({
+    baseUrl: "http://gateway.test:8080",
+    fetch: async () => jsonResponse({ detail: "unexpected upstream shape" }, 502),
+  });
+
+  await assert.rejects(
+    () => client.simulate(SAMPLE_REQUEST),
+    (error) => {
+      assert.ok(error instanceof SolGuardApiError);
+      assert.equal(error.status, 502);
+      assert.equal(error.code, "http_error");
+      assert.equal(error.message, "Gateway returned HTTP 502.");
+      return true;
+    },
+  );
+});
+
+test("client validates baseUrl and timeout configuration", () => {
+  assert.equal(
+    new SolGuardClient({ baseUrl: "http://127.0.0.1:9000" }).baseUrl,
+    "http://127.0.0.1:9000",
+  );
+
+  assert.throws(
+    () => new SolGuardClient({ baseUrl: "ftp://gateway.test" }),
+    (error) => error instanceof SolGuardApiError && error.code === "invalid_base_url",
+  );
+  assert.throws(
+    () => new SolGuardClient({ baseUrl: "http://user:pass@gateway.test" }),
+    (error) => error instanceof SolGuardApiError && error.code === "invalid_base_url",
+  );
+  assert.throws(
+    () => new SolGuardClient({ baseUrl: "http://gateway.test?x=1" }),
+    (error) => error instanceof SolGuardApiError && error.code === "invalid_base_url",
+  );
+  assert.throws(
+    () => new SolGuardClient({ baseUrl: "not a url" }),
+    (error) => error instanceof SolGuardApiError && error.code === "invalid_base_url",
+  );
+  assert.throws(
+    () =>
+      new SolGuardClient({
+        baseUrl: "http://gateway.test",
+        timeoutMs: 0,
+      }),
+    (error) => error instanceof SolGuardApiError && error.code === "invalid_timeout",
+  );
+});
+
+test("client uses NEXT_PUBLIC_GATEWAY_URL when baseUrl is omitted", () => {
+  const previous = process.env.NEXT_PUBLIC_GATEWAY_URL;
+  process.env.NEXT_PUBLIC_GATEWAY_URL = "http://env-gateway.test:8081";
+  try {
+    const client = new SolGuardClient({ fetch: async () => jsonResponse({}) });
+    assert.equal(client.baseUrl, "http://env-gateway.test:8081");
+  } finally {
+    if (previous === undefined) {
+      delete process.env.NEXT_PUBLIC_GATEWAY_URL;
+    } else {
+      process.env.NEXT_PUBLIC_GATEWAY_URL = previous;
+    }
+  }
+});
+
+test("client falls back to the local default gateway URL", () => {
+  const previous = process.env.NEXT_PUBLIC_GATEWAY_URL;
+  delete process.env.NEXT_PUBLIC_GATEWAY_URL;
+  try {
+    const client = new SolGuardClient({ fetch: async () => jsonResponse({}) });
+    assert.equal(client.baseUrl, DEFAULT_GATEWAY_URL);
+  } finally {
+    if (previous !== undefined) {
+      process.env.NEXT_PUBLIC_GATEWAY_URL = previous;
+    }
+  }
+});
