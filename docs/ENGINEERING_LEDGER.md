@@ -72,7 +72,7 @@ This ledger records milestone decisions, status, and verification evidence under
 
 **Status:** Complete (merged to `main`)
 
-**Branch:** `feat/sg-m002-1-rust-risk-engine` (created from `main` at `0047427498563ee4df9632022f8ae296dc98838b`; fast-forward merged into `main` at `8b1ef7c834dedc7e861ade59f99f2dd7246c26ec` on 2026-12-29; not pushed)
+**Branch:** `feat/sg-m002-1-rust-risk-engine` (created from `main` at `0047427498563ee4df9632022f8ae296dc98838b`; fast-forward merged into `main` at `8b1ef7c834dedc7e861ade59f99f2dd7246c26ec` on 2026-12-29 and pushed to `origin` at `https://github.com/mahitss/SolGuard-Web3-`)
 
 **Scope:** Pure deterministic risk model and five threat rules inside `engine/`, with comprehensive unit and adversarial tests. `gateway/`, `sdk/`, and `web/` were not modified.
 
@@ -115,7 +115,7 @@ This ledger records milestone decisions, status, and verification evidence under
 - No `litesvm`, Solana SDK, Anchor IDL, RPC, or live simulation integration yet; no accounts are fetched or executed.
 - Instruction summaries must be populated by a future decoder; missing decoded fields cause the related rule to skip that instruction.
 - No JSON serialization layer for reports yet; no `serde` dependency was added in this milestone.
-- Gateway integration, SDK client methods, web console wiring, and hosted CI execution remain future work.
+- Gateway integration, SDK client methods, and web console wiring remain future work. Hosted CI for `main` passed after the remote was configured (`CI` run `52498410704`).
 
 ## SG-M002.2 — Engine JSON API & Local Evaluation Server
 
@@ -123,7 +123,7 @@ This ledger records milestone decisions, status, and verification evidence under
 
 **Date:** 2026-12-29
 
-**Branch:** `feat/sg-m002-2-engine-json-api` (created from `main` at `8b1ef7c834dedc7e861ade59f99f2dd7246c26ec`; not merged into `main` and not pushed, pending approval)
+**Branch:** `feat/sg-m002-2-engine-json-api` (created from `main` at `8b1ef7c834dedc7e861ade59f99f2dd7246c26ec`; pushed to `origin` at `https://github.com/mahitss/SolGuard-Web3-`, not merged into `main`, pending approval)
 
 **Prerequisite merge:** `feat/sg-m002-1-rust-risk-engine` was fast-forward merged into `main` (`main` moved from `0047427498563ee4df9632022f8ae296dc98838b` to `8b1ef7c834dedc7e861ade59f99f2dd7246c26ec`) before creating this feature branch.
 
@@ -163,6 +163,8 @@ This ledger records milestone decisions, status, and verification evidence under
 | Locked CI-equivalent engine test | `engine/` | `cargo test --locked --all-targets` | Pass |
 | Scope check | repository root | `git diff --stat main...HEAD` | Only `engine/` and this ledger changed |
 | Git cleanliness | repository root | `git status` | Clean after milestone commit |
+| Hosted CI (feature code commit `3b7003a`) | GitHub Actions | `gh workflow run ci.yml --ref feat/sg-m002-2-engine-json-api` | Pass — run `52498589071`: Engine (Rust), Gateway (Go), SDK (TypeScript), and Web (Next.js) all green |
+| Hosted CI (`main`) | GitHub Actions | push of `main` at `8b1ef7c` | Pass — run `52498410704` all jobs green |
 
 **Remaining limitations / deferred to SG-M003.1:**
 
@@ -170,7 +172,7 @@ This ledger records milestone decisions, status, and verification evidence under
 - No raw base64/versioned transaction decoding, `litesvm`, Anchor IDL handling, RPC calls, or live token-account diff extraction yet; `EvaluateRequest.snapshot` must be pre-decoded.
 - No generated OpenAPI/JSON Schema artifact or shared DTO codegen yet; the Rust DTOs and `engine/tests/json_api.rs` are the contract source.
 - The local HTTP server is a loopback development boundary: no TLS, auth, rate limiting, chunked transfer encoding, keep-alive, or graceful shutdown. Requests require `Content-Length`; it is not intended for direct public exposure.
-- SG-M002.2 remains unmerged on its feature branch and has not run on hosted CI because no remote is configured.
+- SG-M002.2 remains unmerged on its feature branch pending approval. Its code commit `3b7003a` passed hosted CI (`CI` run `52498589071`); later ledger-only commits are documentation updates.
 
 ## Update protocol
 
