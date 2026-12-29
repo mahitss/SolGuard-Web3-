@@ -1,0 +1,567 @@
+//! SolGuard engine CLI and local HTTP evaluation boundary.
+//!
+//! Modes:
+//! * `--stdin`: read one JSON `EvaluateRequest` from stdin, write a JSON
+//!   `RiskReport` to stdout, and exit.
+//! * `--health`: write a JSON health payload to stdout and exit.
+//! * `--serve [ADDR]`: run a local, zero-framework HTTP server. `ADDR` defaults
+//!   to `127.0.0.1:8080`. `GET /health` and `POST /evaluate` are supported.
+//! * `--help` / `-h`: print usage.
+//!
+//! Running the binary with no arguments is equivalent to `--serve` with the
+//! default loopback address.
+
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::process::ExitCode;
+use std::thread;
+use std::time::Duration;
+
+use serde::Serialize;
+use solguard_engine::{EvaluateRequest, evaluate_risk, health};
+
+/// Hard cap applied before any JSON parsing (1 MiB).
+const MAX_INPUT_BYTES: usize = 1024 * 1024;
+const DEFAULT_HTTP_ADDR: &str = "127.0.0.1:8080";
+const MAX_HEADER_BYTES: usize = 16 * 1024;
+const MAX_HEADER_COUNT: usize = 100;
+const IO_TIMEOUT: Duration = Duration::from_secs(5);
+const FALLBACK_ERROR_JSON: &[u8] =
+    br#"{"error":{"code":"internal_error","message":"Failed to encode error response."}}"#;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum CliAction {
+    Stdin,
+    Health,
+    Serve(String),
+    Help,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum EvaluationError {
+    PayloadTooLarge,
+    InvalidJson,
+    EncodeFailed,
+}
+
+impl EvaluationError {
+    const fn code(self) -> &'static str {
+        match self {
+            Self::PayloadTooLarge => "payload_too_large",
+            Self::InvalidJson => "invalid_json",
+            Self::EncodeFailed => "internal_error",
+        }
+    }
+
+    fn message(self) -> String {
+        match self {
+            Self::PayloadTooLarge => {
+                format!("Input exceeds the {MAX_INPUT_BYTES}-byte limit.")
+            }
+            Self::InvalidJson => {
+                "Request body is not valid JSON for EvaluateRequest.".to_owned()
+            }
+            Self::EncodeFailed => "Failed to encode risk report.".to_owned(),
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+struct ErrorEnvelope {
+    error: ErrorBody,
+}
+
+#[derive(Debug, Serialize)]
+struct ErrorBody {
+    code: &'static str,
+    message: String,
+}
+
+#[derive(Debug)]
+struct RequestHead {
+    method: String,
+    path: String,
+    content_length: Option<u64>,
+}
+
+#[derive(Debug)]
+struct HttpError {
+    status: u16,
+    code: &'static str,
+    message: String,
+}
+
+impl HttpError {
+    fn new(status: u16, code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            status,
+            code,
+            message: message.into(),
+        }
+    }
+
+    fn bad_request(message: impl Into<String>) -> Self {
+        Self::new(400, "invalid_request", message)
+    }
+}
+
+#[derive(Debug)]
+struct HttpResponse {
+    status: u16,
+    body: Vec<u8>,
+    allow: Option<&'static str>,
+}
+
+impl HttpResponse {
+    fn json(status: u16, body: Vec<u8>) -> Self {
+        Self {
+            status,
+            body,
+            allow: None,
+        }
+    }
+
+    fn error(status: u16, code: &'static str, message: &str) -> Self {
+        Self::json(status, error_json(code, message))
+    }
+
+    fn method_not_allowed(allow: &'static str) -> Self {
+        Self {
+            status: 405,
+            body: error_json(
+                "method_not_allowed",
+                "HTTP method is not allowed for this route.",
+            ),
+            allow: Some(allow),
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+
+    match parse_args(&args) {
+        Ok(CliAction::Help) => {
+            if write_stdout_line(usage().as_bytes()).is_ok() {
+                ExitCode::SUCCESS
+            } else {
+                write_error_stderr("io_error", "Failed to write usage to stdout.");
+                ExitCode::from(1)
+            }
+        }
+        Ok(CliAction::Health) => run_health(),
+        Ok(CliAction::Stdin) => run_stdin(),
+        Ok(CliAction::Serve(addr)) => run_server(&addr),
+        Err(message) => {
+            write_error_stderr("invalid_arguments", &message);
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn usage() -> &'static str {
+    "Usage:\n  solguard-engine --stdin\n  solguard-engine --health\n  solguard-engine --serve [ADDR]\n  solguard-engine --help\n\nModes:\n  --stdin         Read EvaluateRequest JSON from stdin and write RiskReport JSON to stdout\n  --health        Print the JSON health payload\n  --serve [ADDR]  Run local HTTP server (default 127.0.0.1:8080) with GET /health and POST /evaluate\n  --help, -h      Show this help\n\nNo arguments starts --serve with the default loopback address."
+}
+
+fn parse_args(args: &[String]) -> Result<CliAction, String> {
+    match args {
+        [] => Ok(CliAction::Serve(DEFAULT_HTTP_ADDR.to_owned())),
+        [flag] => match flag.as_str() {
+            "--stdin" => Ok(CliAction::Stdin),
+            "--health" => Ok(CliAction::Health),
+            "--serve" => Ok(CliAction::Serve(DEFAULT_HTTP_ADDR.to_owned())),
+            "--help" | "-h" => Ok(CliAction::Help),
+            _ => Err("Unsupported arguments. Use --help to list supported modes.".to_owned()),
+        },
+        [flag, addr] if flag.as_str() == "--serve" && !addr.starts_with('-') => {
+            Ok(CliAction::Serve(addr.clone()))
+        }
+        _ => Err("Unsupported arguments. Use --help to list supported modes.".to_owned()),
+    }
+}
+
+fn run_health() -> ExitCode {
+    let payload = match serde_json::to_vec(&health()) {
+        Ok(payload) => payload,
+        Err(_) => {
+            write_error_stderr("internal_error", "Failed to encode health payload.");
+            return ExitCode::from(1);
+        }
+    };
+
+    if write_stdout_line(&payload).is_ok() {
+        ExitCode::SUCCESS
+    } else {
+        write_error_stderr("io_error", "Failed to write health payload to stdout.");
+        ExitCode::from(1)
+    }
+}
+
+fn run_stdin() -> ExitCode {
+    let mut input = Vec::new();
+    let mut limited = io::stdin()
+        .lock()
+        .take((MAX_INPUT_BYTES as u64).saturating_add(1));
+
+    if limited.read_to_end(&mut input).is_err() {
+        write_error_stderr("io_error", "Failed to read request from stdin.");
+        return ExitCode::from(1);
+    }
+
+    let output = match evaluate_request_bytes(&input) {
+        Ok(output) => output,
+        Err(error) => {
+            write_error_stderr(error.code(), &error.message());
+            return ExitCode::from(1);
+        }
+    };
+
+    if write_stdout_line(&output).is_ok() {
+        ExitCode::SUCCESS
+    } else {
+        write_error_stderr("io_error", "Failed to write risk report to stdout.");
+        ExitCode::from(1)
+    }
+}
+
+fn run_server(addr: &str) -> ExitCode {
+    let listener = match TcpListener::bind(addr) {
+        Ok(listener) => listener,
+        Err(_) => {
+            write_error_stderr(
+                "bind_failed",
+                &format!("Failed to bind HTTP server to {addr}."),
+            );
+            return ExitCode::from(1);
+        }
+    };
+
+    let local_addr = match listener.local_addr() {
+        Ok(local_addr) => local_addr,
+        Err(_) => {
+            write_error_stderr("bind_failed", "Failed to determine HTTP server address.");
+            return ExitCode::from(1);
+        }
+    };
+
+    {
+        let stderr = io::stderr();
+        let mut lock = stderr.lock();
+        let _ = writeln!(lock, "solguard-engine listening on http://{local_addr}");
+        let _ = lock.flush();
+    }
+
+    for incoming in listener.incoming() {
+        let stream = match incoming {
+            Ok(stream) => stream,
+            Err(_) => {
+                thread::sleep(Duration::from_millis(10));
+                continue;
+            }
+        };
+
+        let _ = thread::Builder::new()
+            .name("solguard-http".to_owned())
+            .spawn(move || handle_connection(stream));
+    }
+
+    ExitCode::SUCCESS
+}
+
+fn write_stdout_line(bytes: &[u8]) -> io::Result<()> {
+    let stdout = io::stdout();
+    let mut lock = stdout.lock();
+    lock.write_all(bytes)?;
+    lock.write_all(b"\n")?;
+    lock.flush()
+}
+
+fn error_json(code: &'static str, message: &str) -> Vec<u8> {
+    let envelope = ErrorEnvelope {
+        error: ErrorBody {
+            code,
+            message: message.to_owned(),
+        },
+    };
+
+    match serde_json::to_vec(&envelope) {
+        Ok(bytes) => bytes,
+        Err(_) => FALLBACK_ERROR_JSON.to_vec(),
+    }
+}
+
+fn write_error_stderr(code: &'static str, message: &str) {
+    let bytes = error_json(code, message);
+    let stderr = io::stderr();
+    let mut lock = stderr.lock();
+    let _ = lock.write_all(&bytes);
+    let _ = lock.write_all(b"\n");
+    let _ = lock.flush();
+}
+
+/// Enforces the 1 MiB cap before parsing and evaluates a JSON
+/// `EvaluateRequest` into JSON `RiskReport` bytes.
+fn evaluate_request_bytes(input: &[u8]) -> Result<Vec<u8>, EvaluationError> {
+    if input.len() > MAX_INPUT_BYTES {
+        return Err(EvaluationError::PayloadTooLarge);
+    }
+
+    let request: EvaluateRequest =
+        serde_json::from_slice(input).map_err(|_| EvaluationError::InvalidJson)?;
+    let allowlist: Vec<&str> = request.allowlist.iter().map(String::as_str).collect();
+    let report = evaluate_risk(&request.snapshot, &allowlist);
+
+    serde_json::to_vec(&report).map_err(|_| EvaluationError::EncodeFailed)
+}
+
+fn evaluation_error_response(error: EvaluationError) -> HttpResponse {
+    let status = match error {
+        EvaluationError::PayloadTooLarge => 413,
+        EvaluationError::InvalidJson => 400,
+        EvaluationError::EncodeFailed => 500,
+    };
+
+    HttpResponse::error(status, error.code(), &error.message())
+}
+
+fn handle_connection(mut stream: TcpStream) {
+    let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
+
+    let response = match stream.try_clone() {
+        Ok(read_stream) => {
+            let mut reader = BufReader::new(read_stream);
+            match read_request_head(&mut reader) {
+                Ok(head) => route_request(&head, &mut reader),
+                Err(error) => HttpResponse::error(error.status, error.code, &error.message),
+            }
+        }
+        Err(_) => HttpResponse::error(
+            500,
+            "io_error",
+            "Failed to prepare the connection for reading.",
+        ),
+    };
+
+    let _ = write_http_response(&mut stream, &response);
+}
+
+fn route_request<R: BufRead>(head: &RequestHead, reader: &mut R) -> HttpResponse {
+    match head.path.as_str() {
+        "/health" => {
+            if head.method != "GET" {
+                return HttpResponse::method_not_allowed("GET");
+            }
+
+            match serde_json::to_vec(&health()) {
+                Ok(body) => HttpResponse::json(200, body),
+                Err(_) => HttpResponse::error(
+                    500,
+                    "internal_error",
+                    "Failed to encode health payload.",
+                ),
+            }
+        }
+        "/evaluate" => {
+            if head.method != "POST" {
+                return HttpResponse::method_not_allowed("POST");
+            }
+
+            handle_evaluate(head.content_length, reader)
+        }
+        _ => HttpResponse::error(
+            404,
+            "not_found",
+            "Route not found. Use GET /health or POST /evaluate.",
+        ),
+    }
+}
+
+fn handle_evaluate<R: BufRead>(content_length: Option<u64>, reader: &mut R) -> HttpResponse {
+    let Some(length) = content_length else {
+        return HttpResponse::error(
+            411,
+            "length_required",
+            "Content-Length header is required.",
+        );
+    };
+
+    if length > MAX_INPUT_BYTES as u64 {
+        return evaluation_error_response(EvaluationError::PayloadTooLarge);
+    }
+
+    // The cap check above guarantees this conversion and allocation fit within
+    // 1 MiB on every supported target.
+    let length = length as usize;
+    let mut body = vec![0u8; length];
+
+    if reader.read_exact(&mut body).is_err() {
+        return HttpResponse::error(
+            400,
+            "invalid_request",
+            "Request body ended before Content-Length bytes were received.",
+        );
+    }
+
+    match evaluate_request_bytes(&body) {
+        Ok(body) => HttpResponse::json(200, body),
+        Err(error) => evaluation_error_response(error),
+    }
+}
+
+fn read_request_head<R: BufRead>(reader: &mut R) -> Result<RequestHead, HttpError> {
+    let mut request_line = String::new();
+    let request_line_bytes = read_limited_line(reader, &mut request_line, MAX_HEADER_BYTES)?;
+    if request_line_bytes == 0 {
+        return Err(HttpError::bad_request("Empty HTTP request."));
+    }
+
+    let trimmed = request_line.trim_end_matches(|c| c == '\r' || c == '\n');
+    let mut parts = trimmed.split_whitespace();
+
+    let Some(method) = parts.next() else {
+        return Err(HttpError::bad_request("Malformed HTTP request line."));
+    };
+    let Some(target) = parts.next() else {
+        return Err(HttpError::bad_request("Malformed HTTP request line."));
+    };
+    let Some(version) = parts.next() else {
+        return Err(HttpError::bad_request("Malformed HTTP request line."));
+    };
+    if parts.next().is_some() {
+        return Err(HttpError::bad_request("Malformed HTTP request line."));
+    }
+    if !matches!(version, "HTTP/1.0" | "HTTP/1.1") {
+        return Err(HttpError::new(
+            505,
+            "http_version_not_supported",
+            "Only HTTP/1.0 and HTTP/1.1 are supported.",
+        ));
+    }
+
+    let method = method.to_ascii_uppercase();
+    let path = target
+        .split_once('?')
+        .map_or(target, |(path, _)| path)
+        .to_owned();
+
+    let mut content_length: Option<u64> = None;
+    let mut header_bytes = request_line_bytes;
+    let mut header_count = 0usize;
+
+    loop {
+        let mut line = String::new();
+        let line_bytes = read_limited_line(reader, &mut line, MAX_HEADER_BYTES)?;
+        if line_bytes == 0 {
+            return Err(HttpError::bad_request("Unexpected end of HTTP headers."));
+        }
+
+        header_bytes = header_bytes.saturating_add(line_bytes);
+        if header_bytes > MAX_HEADER_BYTES {
+            return Err(HttpError::new(
+                431,
+                "request_headers_too_large",
+                "Request headers exceed the 16384-byte limit.",
+            ));
+        }
+
+        if line == "\r\n" || line == "\n" {
+            break;
+        }
+
+        header_count = header_count.saturating_add(1);
+        if header_count > MAX_HEADER_COUNT {
+            return Err(HttpError::new(
+                431,
+                "request_headers_too_large",
+                "Request contains too many headers.",
+            ));
+        }
+
+        let Some((name, value)) = line.split_once(':') else {
+            return Err(HttpError::bad_request("Malformed HTTP header."));
+        };
+
+        if name.trim().eq_ignore_ascii_case("content-length") {
+            if content_length.is_some() {
+                return Err(HttpError::bad_request("Duplicate Content-Length header."));
+            }
+
+            let parsed = value
+                .trim()
+                .parse::<u64>()
+                .map_err(|_| HttpError::bad_request("Invalid Content-Length header."))?;
+            content_length = Some(parsed);
+        }
+    }
+
+    Ok(RequestHead {
+        method,
+        path,
+        content_length,
+    })
+}
+
+fn read_limited_line<R: BufRead>(
+    reader: &mut R,
+    line: &mut String,
+    limit: usize,
+) -> Result<usize, HttpError> {
+    let mut buffer = Vec::new();
+    let limit_plus_one = (limit as u64).saturating_add(1);
+    let mut limited = reader.take(limit_plus_one);
+    let bytes_read = limited
+        .read_until(b'\n', &mut buffer)
+        .map_err(|_| HttpError::bad_request("Failed to read HTTP request."))?;
+
+    if buffer.len() > limit {
+        return Err(HttpError::new(
+            431,
+            "request_headers_too_large",
+            "HTTP request header line exceeds the 16384-byte limit.",
+        ));
+    }
+    if bytes_read == 0 {
+        return Ok(0);
+    }
+
+    let text = std::str::from_utf8(&buffer)
+        .map_err(|_| HttpError::bad_request("HTTP headers must be valid UTF-8."))?;
+    line.push_str(text);
+    Ok(bytes_read)
+}
+
+fn write_http_response(stream: &mut TcpStream, response: &HttpResponse) -> io::Result<()> {
+    let mut head = format!(
+        "HTTP/1.1 {} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n",
+        response.status,
+        reason_phrase(response.status),
+        response.body.len()
+    );
+
+    if let Some(allow) = response.allow {
+        head.push_str("Allow: ");
+        head.push_str(allow);
+        head.push_str("\r\n");
+    }
+    head.push_str("\r\n");
+
+    stream.write_all(head.as_bytes())?;
+    stream.write_all(&response.body)?;
+    stream.flush()
+}
+
+const fn reason_phrase(status: u16) -> &'static str {
+    match status {
+        200 => "OK",
+        400 => "Bad Request",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        411 => "Length Required",
+        413 => "Payload Too Large",
+        431 => "Request Header Fields Too Large",
+        500 => "Internal Server Error",
+        505 => "HTTP Version Not Supported",
+        _ => "Error",
+    }
+}

@@ -1,10 +1,12 @@
-//! Core domain types for deterministic risk evaluation.
+//! Core domain types for deterministic risk evaluation and JSON transport.
 //!
 //! These types describe already-decoded transaction summaries. Decoding raw
-//! Solana transactions is outside the scope of SG-M002.1.
+//! Solana transactions is outside the scope of SG-M002.2.
+
+use serde::{Deserialize, Serialize};
 
 /// The authority class transferred by a `SetAuthority` instruction.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum AuthorityType {
     /// Permission to mint new tokens.
     MintTokens,
@@ -31,7 +33,7 @@ impl AuthorityType {
 /// Fields after `instruction_name` are decoded details. They are optional
 /// because not every instruction carries every field; incomplete summaries are
 /// skipped by the corresponding rule rather than guessed.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstructionSummary {
     /// Program that owns the instruction.
     pub program_id: String,
@@ -50,14 +52,14 @@ pub struct InstructionSummary {
 }
 
 /// A nested cross-program invocation observed during simulation.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CpiCall {
     /// Program invoked by the CPI.
     pub program_id: String,
 }
 
 /// A token account closed by the simulated transaction.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClosedAccount {
     /// Destination receiving the closed account's rent lamports.
     pub destination: String,
@@ -66,7 +68,7 @@ pub struct ClosedAccount {
 }
 
 /// Decoded summary of the state a simulated transaction would produce.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SimulationSnapshot {
     /// Transaction signer and fee payer.
     pub signer_pubkey: String,
@@ -84,8 +86,17 @@ pub struct SimulationSnapshot {
     pub closed_token_accounts: Vec<ClosedAccount>,
 }
 
+/// JSON request envelope accepted by the evaluator boundary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EvaluateRequest {
+    /// Decoded transaction summary to evaluate.
+    pub snapshot: SimulationSnapshot,
+    /// Trusted non-signer authority, spender, and CPI program addresses.
+    pub allowlist: Vec<String>,
+}
+
 /// Risk band derived from the final capped score.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum RiskSeverity {
     /// Score 0–24: no blocking risk identified.
     Safe,
@@ -119,12 +130,12 @@ impl RiskSeverity {
 }
 
 /// One rule violation included in a [`RiskReport`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RiskFinding {
     /// Stable machine-readable rule identifier.
-    pub rule_id: &'static str,
+    pub rule_id: String,
     /// Short human-readable rule title.
-    pub title: &'static str,
+    pub title: String,
     /// Points this rule contributes to the total score.
     pub score_impact: u8,
     /// Deterministic explanation of the evidence that triggered the rule.
@@ -132,7 +143,7 @@ pub struct RiskFinding {
 }
 
 /// Deterministic outcome of evaluating a [`SimulationSnapshot`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RiskReport {
     /// Total risk score, capped at 100.
     pub score: u8,

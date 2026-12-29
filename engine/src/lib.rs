@@ -1,9 +1,11 @@
 //! Core simulation and risk-scoring engine for SolGuard.
 //!
-//! SG-M002.1 provides the deterministic risk-evaluation model and five threat
-//! rules over decoded [`SimulationSnapshot`] values. Raw Solana transaction
-//! decoding, simulation, and RPC integration remain deferred to later
-//! milestones.
+//! SG-M002.2 adds the JSON request/response contract over the deterministic
+//! risk-evaluation model and five threat rules from SG-M002.1. Raw Solana
+//! transaction decoding, simulation, and RPC integration remain deferred to
+//! later milestones.
+
+use serde::Serialize;
 
 pub mod rules;
 pub mod types;
@@ -16,8 +18,8 @@ pub use rules::{
     evaluate_risk,
 };
 pub use types::{
-    AuthorityType, ClosedAccount, CpiCall, InstructionSummary, RiskFinding, RiskReport,
-    RiskSeverity, SimulationSnapshot,
+    AuthorityType, ClosedAccount, CpiCall, EvaluateRequest, InstructionSummary, RiskFinding,
+    RiskReport, RiskSeverity, SimulationSnapshot,
 };
 
 /// Service identifier returned by the engine health placeholder.
@@ -27,7 +29,7 @@ pub const SERVICE_NAME: &str = "solguard-engine";
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Static health payload for the scaffolded engine.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct EngineHealth {
     pub service: &'static str,
     pub version: &'static str,

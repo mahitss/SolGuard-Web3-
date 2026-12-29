@@ -64,7 +64,7 @@ fn assert_report(
     let actual_rule_ids: Vec<&str> = report
         .findings
         .iter()
-        .map(|finding| finding.rule_id)
+        .map(|finding| finding.rule_id.as_str())
         .collect();
     assert_eq!(actual_rule_ids, expected_rule_ids);
 
