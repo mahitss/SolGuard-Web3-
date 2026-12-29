@@ -19,7 +19,8 @@ This ledger records milestone decisions, status, and verification evidence under
 | SG-M004.1 | Merge SG-M003.2, CI SDK Tests & Base64 Transaction Decoder | Complete (merged to `main`) |
 | SG-M004.2 | End-to-End Base64 Decode Wiring (Gateway, SDK, Web) | Complete (merged to `main`) |
 | SG-M005.1 | Merge SG-M004.2, API Key Auth, Request Logging & Docker Packaging | Complete (merged to `main`) |
-| SG-M005.2 | Merge SG-M005.1, Optional Client X-API-Key Support & Pre-Release Freeze | Complete |
+| SG-M005.2 | Merge SG-M005.1, Optional Client X-API-Key Support & Pre-Release Freeze | Complete (merged to `main`, tagged `v0.1.0-rc1`) |
+| SG-M006.1 | Free-Tier Render Blueprint & Vercel Deployment Runbook | Complete (on `feat/sg-m006-1-deploy-manifests`, not merged) |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 
@@ -532,9 +533,16 @@ This ledger records milestone decisions, status, and verification evidence under
 
 **Date:** 2026-12-29
 
-**Branch:** `feat/sg-m005-2-client-auth-polish` (created from `main` at `492e574191886e3c3cef84bf3dc543001fd83dea`; not merged into `main` and not pushed, per gated milestone instruction)
+**Branch:** `feat/sg-m005-2-client-auth-polish` (created from `main` at `492e574191886e3c3cef84bf3dc543001fd83dea`; left unmerged and unpushed at milestone completion per gated instruction, then fast-forward merged, tagged, and pushed during SG-M006.1 — see Release actions below)
 
-**Prerequisite merge:** `feat/sg-m005-1-auth-and-docker` (`492e574191886e3c3cef84bf3dc543001fd83dea`) was fast-forward merged into `main` on 2026-12-29, advancing `main` from `5aaec42283991f3a40ae73a9e4dfd59a9d56c11d` to `492e574191886e3c3cef84bf3dc543001fd83dea` with no merge commit. `origin/main` remains at `5aaec42` because `git push` was not run.
+**Prerequisite merge:** `feat/sg-m005-1-auth-and-docker` (`492e574191886e3c3cef84bf3dc543001fd83dea`) was fast-forward merged into `main` on 2026-12-29, advancing `main` from `5aaec42283991f3a40ae73a9e4dfd59a9d56c11d` to `492e574191886e3c3cef84bf3dc543001fd83dea` with no merge commit. `origin/main` remained at `5aaec42` at that point because `git push` had not been run.
+
+**Release actions (2026-12-29, executed at the start of SG-M006.1):**
+
+- `feat/sg-m005-2-client-auth-polish` was fast-forward merged into `main`, advancing `main` from `492e574191886e3c3cef84bf3dc543001fd83dea` to `6bf060e89f2ba42683268cd164d03444f028cba1` with no merge commit.
+- `main` was pushed to `origin` (`https://github.com/mahitss/SolGuard-Web3-.git`); `origin/main` is now `6bf060e89f2ba42683268cd164d03444f028cba1`.
+- Annotated tag `v0.1.0-rc1` (`SolGuard v0.1.0-rc1 — MVP Complete / Local Release Candidate`) was created on `main` at `6bf060e` and pushed to `origin`.
+- Branch `feat/sg-m006-1-deploy-manifests` was created from `main` at `6bf060e` for SG-M006.1.
 
 **Scope:** `sdk/src/client.ts`, `sdk/test/client.test.mjs`, `web/lib/gateway.ts`, `web/components/Console.tsx`, `web/components/Playground.tsx`, `web/components/RiskReportPanel.tsx`, and this ledger. `engine/` and `gateway/` were not modified; `sdk/src/index.ts` and `sdk/src/types.ts` already exported `SolGuardClientOptions` and required no change. No new npm, Go, or Rust dependencies were added.
 
@@ -575,7 +583,65 @@ This ledger records milestone decisions, status, and verification evidence under
 - Gateway API keys remain static shared-secret SHA-256 digests in `API_KEYS_SHA256`; there is no key rotation tooling, per-key identity/quota/audit trail, or secret-manager integration.
 - No live Devnet/mainnet RPC simulation or `litesvm` execution; versioned v0 transactions and live account state (SOL balances, CPI calls, account owners, closed-account rent) remain unsupported.
 - Observability and scaling remain basic: JSON access logs go to stdout only, rate limiting is in-memory per gateway instance, and Docker healthchecks are absent because runtime images lack `curl`/`wget`.
-- SG-M005.2 remains unmerged on `feat/sg-m005-2-client-auth-polish` and was not pushed.
+- At SG-M005.2 completion this branch was unmerged and unpushed; it was subsequently fast-forward merged into `main`, tagged `v0.1.0-rc1`, and pushed to `origin` during SG-M006.1 (see Release actions above).
+
+## SG-M006.1 — Free-Tier Render Blueprint & Vercel Deployment Runbook
+
+**Status:** Complete (committed on `feat/sg-m006-1-deploy-manifests`; not merged into `main` and not pushed, per gated milestone instruction)
+
+**Date:** 2026-12-29
+
+**Branch:** `feat/sg-m006-1-deploy-manifests` (created from `main` at `6bf060e89f2ba42683268cd164d03444f028cba1`, which is tagged `v0.1.0-rc1`)
+
+**Scope:** `render.yaml` (new), `docs/DEPLOYMENT.md` (new), `README.md`, and this ledger. No files under `engine/src/`, `gateway/`, `sdk/src/`, `web/app/`, or `web/components/` were modified. No application source, dependency, lockfile, Dockerfile, or workflow changes were made.
+
+**Delivered — Render Blueprint (`render.yaml`):**
+
+- Defines two Render Free Docker web services at the repository root: `solguard-engine` (`rootDir: engine`, `dockerfilePath: ./Dockerfile`, `plan: free`, `healthCheckPath: /health`) and `solguard-gateway` (`rootDir: gateway`, `dockerfilePath: ./Dockerfile`, `plan: free`, `healthCheckPath: /health`).
+- `solguard-engine` overrides Render's Docker command to `/usr/local/bin/solguard-engine --serve 0.0.0.0:10000` and sets `PORT=10000`, because the engine binary does not read `PORT` and its Dockerfile `CMD` binds `0.0.0.0:8080`; Render routes web traffic on `PORT` (default `10000`). The existing engine and gateway Dockerfiles are unchanged.
+- `solguard-gateway` declares `ENGINE_URL`, `ALLOWED_ORIGIN`, and `API_KEYS_SHA256` with `sync: false` so values are prompted for in the Render Dashboard and never committed. No secrets, digests, or production origins are present in the file.
+- Because Render Free has no private services and Free web services cannot receive private-network traffic, the engine is a public web service reached by the gateway over HTTPS. This limitation and the resulting exposure of the unauthenticated engine URL are documented in `render.yaml` and `docs/DEPLOYMENT.md`.
+
+**Delivered — deployment runbook (`docs/DEPLOYMENT.md`):**
+
+- ₹0/month architecture (Vercel Hobby console → Render Free gateway → Render Free engine), component/cost table, Render Free and Vercel Hobby behavior notes, and the rationale/security caveat for the public engine on the Free plan.
+- Full environment variable reference for the engine (`PORT`), gateway (`ENGINE_URL`, `ALLOWED_ORIGIN`, `API_KEYS_SHA256`, optional `RATE_LIMIT_REQUESTS`, `RATE_LIMIT_WINDOW`, `ENGINE_TIMEOUT`), and Vercel (`NEXT_PUBLIC_GATEWAY_URL`), plus CORS exact-match wiring checklist.
+- API-key digest generation and rotation instructions using placeholders only (no real keys).
+- Step-by-step Render Blueprint import and Vercel Hobby project setup (Root Directory `web`, outside-root files enabled, root `pnpm install --frozen-lockfile`, `pnpm --filter @solguard/web build`, Node.js 24.x, build-time `NEXT_PUBLIC_GATEWAY_URL`).
+- Post-deploy smoke tests: warm-up with 120 s timeout, `curl /health` on engine and gateway, `curl /v1/simulate`, `curl /v1/decode-evaluate` with a valid minimal legacy transaction, 401 auth check, and CORS preflight check.
+- Render cold-start warning (~1 minute wake after 15 minutes idle, 750 Free instance hours/month), timeout mismatch notes (console 8 s, gateway engine 5 s default, health probe 1 s), gateway rate-limit peer-address caveat behind Render's proxy, troubleshooting table, security checklist, and cleanup steps.
+
+**Delivered — documentation refresh (`README.md`):**
+
+- Replaced the stale SG-M001.1 scaffold status with the `v0.1.0-rc1` release-candidate overview: current engine/gateway/SDK/web capabilities, local quick start, environment variables, verification commands, CI behavior, and links to `docs/DEPLOYMENT.md` and this ledger.
+- Documents the ₹0 deployment topology and its caveats, and explicitly states that live deployment and URL smoke tests are pending (SG-M006.2).
+
+**Verification evidence:**
+
+| Check | Working directory | Command | Result |
+| --- | --- | --- | --- |
+| YAML syntax validation | repository root | `python -c "import yaml, json; d = yaml.safe_load(open('render.yaml', encoding='utf-8')); print(len(d['services'])); print(json.dumps(d, indent=2))"` | Pass — exit 0; 2 services (`solguard-engine`, `solguard-gateway`), both `type: web`, `runtime: docker`, `plan: free`; gateway `ENGINE_URL`, `ALLOWED_ORIGIN`, `API_KEYS_SHA256` all `sync: false` |
+| Render Blueprint schema validation | repository root | Python `jsonschema.Draft202012Validator` against `https://render.com/schema/render.yaml.json` | Pass — 0 validation errors |
+| Secrets / hardcoded-origin scan | repository root | `git grep -n -I -E "https://[a-z0-9.-]+\.(onrender\.com\|vercel\.app)\|[0-9a-f]{64}" -- render.yaml docs/DEPLOYMENT.md README.md` | Matches are example/placeholder deployment URLs in `docs/DEPLOYMENT.md` only (plus the public base64 smoke payload); no real credentials, digests, or production domains |
+| Scope check | repository root | `git diff --name-only main...HEAD` after commit | Only `render.yaml`, `docs/DEPLOYMENT.md`, `README.md`, and `docs/ENGINEERING_LEDGER.md`; no changes under `engine/src/`, `gateway/`, `sdk/src/`, `web/app/`, or `web/components/` |
+| Diff stat | repository root | `git diff --stat main...HEAD` | Four documentation/manifest files changed; no application source touched |
+| Git cleanliness | repository root | `git status` | Clean after milestone commit |
+| Git history / tag refs | repository root | `git log -n 3 --oneline --decorate`; `git tag -l` | `main` and tag `v0.1.0-rc1` at `6bf060e`; SG-M006.1 commit on `feat/sg-m006-1-deploy-manifests`; tag listed as `v0.1.0-rc1` |
+
+**Security checks:**
+
+- No real API keys, SHA-256 digests, tokens, or production domains were written to any tracked file; `render.yaml` uses `sync: false` for all gateway secrets/configuration and `docs/DEPLOYMENT.md` uses placeholders only.
+- `render.yaml` pins no registry credentials and reuses existing non-root Dockerfiles unchanged.
+- Documented that the Free-plan engine is public and unauthenticated, that `API_KEYS_SHA256` protects only gateway POST routes, and that `NEXT_PUBLIC_GATEWAY_URL` is public/build-time (never for secrets).
+
+**Known limitations / remaining:**
+
+- **Live deployment not executed:** `render.yaml` and `docs/DEPLOYMENT.md` are validated locally only. No Render Blueprint sync, Docker cloud build, Vercel build, live HTTPS/TLS verification, or curl smoke test against deployed URLs has been performed yet; this remains for SG-M006.2.
+- Render Free behavior (cold starts, 750 instance hours, no private services, port routing) and Vercel Hobby limits/settings are based on provider documentation at the time of writing and can change; the Vercel monorepo build/install commands have not been exercised on Vercel.
+- Because Free Render has no private services, the engine remains publicly reachable without authentication; a hardened deployment needs a paid private service and corresponding `render.yaml` change.
+- The gateway rate limiter keys on the TCP peer address (`RemoteAddr`), which behind Render's proxy is shared across visitors; rate limiting remains in-memory per instance and resets on restart/spin-down.
+- Dodo Payments test-mode integration and the live URL smoke test remain outstanding for SG-M006.2 and the final EOS v1.0 release certification.
+- SG-M006.1 is committed only on `feat/sg-m006-1-deploy-manifests` and has not been merged or pushed.
 
 ## Update protocol
 

@@ -1,0 +1,43 @@
+# SolGuard v0.1.0-rc1 — Render Blueprint (zero-cost Free tier)
+#
+# Render Free does not include private services, and Free web services cannot
+# receive private-network traffic. Both services therefore run as public Free
+# web services; the gateway calls the engine over the engine's public HTTPS
+# URL. See docs/DEPLOYMENT.md for the full runbook and security caveats.
+#
+# Values marked `sync: false` are prompted for on the first Blueprint sync and
+# must be filled in in the Render Dashboard. Never commit real values here.
+
+services:
+  - type: web
+    name: solguard-engine
+    runtime: docker
+    rootDir: engine
+    dockerfilePath: ./Dockerfile
+    # Render's dockerCommand runs in place of the image ENTRYPOINT/CMD. The
+    # engine binary does not read PORT and its Dockerfile CMD binds :8080, so
+    # override the command to bind Render's default web-service port (10000)
+    # on all interfaces.
+    dockerCommand: /usr/local/bin/solguard-engine --serve 0.0.0.0:10000
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: PORT
+        value: "10000"
+
+  - type: web
+    name: solguard-gateway
+    runtime: docker
+    rootDir: gateway
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /health
+    # PORT, RATE_LIMIT_REQUESTS, RATE_LIMIT_WINDOW, and ENGINE_TIMEOUT are not
+    # set here: Render injects PORT (default 10000) and the rest use defaults.
+    envVars:
+      - key: ENGINE_URL
+        sync: false
+      - key: ALLOWED_ORIGIN
+        sync: false
+      - key: API_KEYS_SHA256
+        sync: false

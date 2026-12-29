@@ -1,66 +1,49 @@
 # SolGuard
 
-**Status: Prototype Scaffold — SG-M001.1**
+**Status: Release Candidate `v0.1.0-rc1` (tagged on `main` at `6bf060e`)**
 
-SolGuard is a planned Solana transaction simulator and security firewall. This repository currently contains the minimal compilable monorepo baseline, documentation, and CI configuration only. No simulation, security scoring, RPC, database, or payment logic is implemented yet.
+SolGuard is a Solana transaction security toolkit: a deterministic Rust risk-scoring engine, a Go API gateway, a typed TypeScript SDK, and a Next.js console for evaluating decoded transaction snapshots or raw legacy Solana transactions.
+
+> This is a **release candidate / demo-ready local stack**. No live Solana RPC or `litesvm` simulation is wired in yet; the engine evaluates deterministic snapshots and wire-byte-derived snapshots only. Hosted deployment manifests exist, but a live cloud deployment has not yet been executed and verified.
 
 ## Monorepo layout
 
 ```text
 SolGuard(Web3)/
-├── .github/workflows/ci.yml     # Baseline CI for all four services
-├── docs/ENGINEERING_LEDGER.md   # EOS v1.0 milestone ledger and evidence
-├── engine/                      # Rust engine scaffold (solguard-engine)
-├── gateway/                     # Go API gateway scaffold (net/http)
-├── sdk/                         # @solguard/sdk TypeScript package scaffold
-├── web/                         # Next.js App Router + TypeScript + Tailwind scaffold
-├── .env.example                 # Empty environment variable placeholders
-├── .gitignore
+├── .github/workflows/ci.yml     # CI for engine, gateway, SDK, and web
+├── docs/
+│   ├── DEPLOYMENT.md            # ₹0/month Render + Vercel deployment runbook
+│   └── ENGINEERING_LEDGER.md    # EOS v1.0 milestone ledger and evidence
+├── engine/                      # Rust engine (risk rules, decoder, local HTTP server, Dockerfile)
+├── gateway/                     # Go API gateway (proxy, auth, CORS, rate limits, logs, Dockerfile)
+├── sdk/                         # @solguard/sdk TypeScript HTTP client
+├── web/                         # Next.js App Router console
+├── docker-compose.yml           # Local engine + gateway containers
+├── render.yaml                  # Render Free Blueprint (engine + gateway)
 ├── package.json                 # Root pnpm workspace scripts
 ├── pnpm-workspace.yaml
 ├── pnpm-lock.yaml
-└── README.md
+└── .env.example                 # Empty environment placeholders
 ```
 
-| Path | Current scaffold | Smoke check |
+## What is implemented
+
+| Component | Capabilities | Local check |
 | --- | --- | --- |
-| `engine/` | Crate `solguard-engine` exporting a static health/version function | `cargo test` |
-| `gateway/` | Go module `github.com/mahitss/solguard/gateway` serving `GET /health` | `go test -v ./...` |
-| `web/` | Next.js App Router developer console shell with Tailwind CSS | `pnpm build`, `pnpm typecheck` |
-| `sdk/` | `@solguard/sdk` exporting `SDK_VERSION` | `pnpm typecheck` |
+| `engine/` | Deterministic 5-rule risk engine (score 0–100, severity `Safe` / `Caution` / `CriticalBlock`), bounds-checked legacy Solana transaction decoder (base64/wire bytes), local HTTP server: `GET /health`, `POST /evaluate`, `POST /decode-evaluate` | `cargo test --locked --all-targets` |
+| `gateway/` | `GET /health` with engine probe, `POST /v1/simulate`, `POST /v1/decode-evaluate`, optional `X-API-Key` auth via SHA-256 digests, exact-match CORS, in-memory per-client rate limiting, `X-Request-ID` on every response, JSON access logs without keys/headers/bodies | `go test -count=1 -v ./...`, `go vet ./...` |
+| `sdk/` | Typed `SolGuardClient` (`health`, `simulate`, `decodeEvaluate`), structured `SolGuardApiError`, optional `apiKey` sent as `X-API-Key` on POST routes only (never `/health`), default 10 s timeout | `pnpm --filter @solguard/sdk test` |
+| `web/` | Next.js console with JSON snapshot and raw base64 transaction modes, presets, risk report panel, optional in-memory-only API key field, 8 s client timeout, `NEXT_PUBLIC_GATEWAY_URL` configuration | `pnpm --filter @solguard/web typecheck`, `pnpm --filter @solguard/web build` |
+| Docker | Multi-stage non-root (`10001:10001`) images for engine and gateway; compose exposes only the gateway on `8080:8080` | `docker compose build` (optional) |
 
-## Current status (honest scope)
+### Intentionally not implemented yet
 
-Implemented in SG-M001.1:
+- Live Solana RPC calls (Helius/Alchemy), `litesvm` execution, or live account state; versioned v0 transactions are rejected by the decoder.
+- PostgreSQL persistence and Dodo Payments / webhook billing.
+- OAuth/JWT, per-key quotas or audit identity, key-rotation tooling, distributed rate limiting, or metrics/tracing dashboards.
+- Automated browser end-to-end tests.
 
-- Git repository initialized on `main` with one baseline commit.
-- Minimal Rust, Go, Next.js, and TypeScript package scaffolds with passing smoke checks.
-- Root pnpm workspace configuration and lockfile.
-- GitHub Actions CI workflow for all four services.
-- Engineering ledger and empty environment variable template.
-
-Intentionally not implemented yet:
-
-- `litesvm`, Anchor IDL handling, transaction simulation, or risk scoring.
-- RPC calls (Helius/Alchemy), PostgreSQL persistence, or Dodo Payments/webhooks.
-- SDK transport or gateway client methods.
-- Authentication, deployment configuration, or any real credentials.
-
-Nothing in this milestone returns fake simulation results or security scores.
-
-## Prerequisites
-
-Toolchain verified locally for SG-M001.1:
-
-- Rust / Cargo 1.99.0 (crate requires Rust 1.85+ for edition 2024)
-- Go 1.27.0
-- Node.js 24.11.0
-- pnpm 12.18.0
-- Git 2.52.0
-
-Solana CLI and Anchor CLI are **not** installed and are not required for this milestone. CI uses current stable Rust and the exact Go, Node.js, and pnpm versions declared in the repository.
-
-## Local verification
+## Quick start (local)
 
 Install JavaScript dependencies once from the repository root:
 
@@ -68,49 +51,90 @@ Install JavaScript dependencies once from the repository root:
 pnpm install --frozen-lockfile
 ```
 
-Run each component check:
+Run the engine and gateway locally, or use containers:
+
+```sh
+docker compose up --build
+# gateway: http://127.0.0.1:8080   engine: internal only on the compose network
+```
+
+With `API_KEYS_SHA256` empty, gateway auth is disabled. To enable it, compute a digest of a raw key and set it in your untracked environment before starting the gateway:
+
+```sh
+# Raw key: keep private, use as X-API-Key in requests or the console field
+API_KEY="$(openssl rand -hex 32)"
+printf '%s' "$API_KEY" | sha256sum   # paste the 64-char digest into API_KEYS_SHA256
+```
+
+Run the web console against a local gateway:
+
+```sh
+NEXT_PUBLIC_GATEWAY_URL=http://127.0.0.1:8080 pnpm --filter @solguard/web dev
+```
+
+The console's optional API key field is memory-only for the current tab and is never persisted or logged.
+
+## Local verification
 
 | Component | Working directory | Command |
 | --- | --- | --- |
-| Engine | `engine/` | `cargo test` |
-| Gateway | `gateway/` | `go test -v ./...` |
-| SDK | repository root | `pnpm --filter @solguard/sdk typecheck` |
-| SDK (direct) | `sdk/` | `pnpm exec tsc --noEmit` |
-| Web build | repository root | `pnpm --filter @solguard/web build` |
-| Web typecheck | repository root | `pnpm --filter @solguard/web typecheck` |
+| Engine | `engine/` | `cargo test --locked --all-targets` |
+| Gateway | `gateway/` | `go test -count=1 -v ./...` |
+| Gateway static analysis | `gateway/` | `go vet ./...` |
+| SDK typecheck + tests | `sdk/` | `pnpm test` (builds, then runs 20 unit tests) |
+| SDK / web typecheck | repository root | `pnpm typecheck` |
+| Web production build | repository root | `pnpm build` |
 
-Root shortcuts:
+Latest recorded local evidence (SG-M005.2, unchanged by SG-M006.1): engine 62 tests pass, gateway 64 tests + 64 subtests pass with clean `go vet`, SDK 20/20 tests pass, web typecheck and production build pass. See [`docs/ENGINEERING_LEDGER.md`](docs/ENGINEERING_LEDGER.md).
 
-```sh
-pnpm typecheck   # sdk typecheck, then web typecheck
-pnpm build       # sdk typecheck, then web production build
-```
+## Configuration
 
-The engine and gateway have no third-party dependencies; the SDK and web workspace packages use the versions pinned in `pnpm-lock.yaml`.
+### Gateway environment variables
 
-## Environment variables
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `ENGINE_URL` | `http://127.0.0.1:8080` | Base URL of the engine (`http://` or `https://` with a host). |
+| `PORT` | `8080` | Gateway listen port (`:<PORT>`). Render injects `10000`. |
+| `API_KEYS_SHA256` | empty (auth off) | Comma-separated lowercase hex SHA-256 digests of accepted raw `X-API-Key` values. Malformed values abort startup. |
+| `ALLOWED_ORIGIN` | empty (CORS off) | Exact-match browser `Origin` (no trailing slash), or `*` to allow any origin. |
+| `RATE_LIMIT_REQUESTS` | `60` | Requests per client key per window (in-memory, per instance). |
+| `RATE_LIMIT_WINDOW` | `60s` | Rate-limit window as a positive Go duration. |
+| `ENGINE_TIMEOUT` | `5s` | Gateway-to-engine request timeout. |
 
-`.env.example` lists empty placeholders for future integrations only:
+### Web environment variables
 
-- `HELIUS_RPC_URL`
-- `DATABASE_URL`
-- `DODO_PAYMENTS_API_KEY`
-- `DODO_WEBHOOK_SECRET`
-- `NEXT_PUBLIC_GATEWAY_URL`
+| Variable | Purpose |
+| --- | --- |
+| `NEXT_PUBLIC_GATEWAY_URL` | Public gateway base URL, inlined into the browser bundle at build time. Never place secrets in `NEXT_PUBLIC_*` variables. |
 
-Services do not load these variables yet. `.env` and `.env.*` are ignored by Git, except `.env.example`. Never commit real credentials.
+`.env.example` also lists future integration placeholders (`HELIUS_RPC_URL`, `DATABASE_URL`, `DODO_PAYMENTS_API_KEY`, `DODO_WEBHOOK_SECRET`) that are not loaded by any service yet. `.env` and `.env.*` are ignored by Git except `.env.example`; never commit real credentials.
+
+## Deployment (₹0/month)
+
+The release candidate includes a free-tier deployment path:
+
+- **Render Free Blueprint** ([`render.yaml`](render.yaml)): `solguard-engine` and `solguard-gateway` Docker web services.
+- **Vercel Hobby**: `web/` Next.js console configured with `NEXT_PUBLIC_GATEWAY_URL`.
+
+Step-by-step instructions, environment variables, CORS wiring, cold-start guidance, curl smoke tests, and troubleshooting are in [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
+
+Important caveats of the free-tier topology:
+
+- Render Free has no private services and Free web services cannot receive private-network traffic, so the engine is deployed as a public web service. Gateway API-key auth does not protect the engine URL itself.
+- Free services cold-start in about one minute; warm them before using the console.
+- Live deployment and URL smoke tests are still pending (SG-M006.2).
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs on pushes to `main` and on pull requests, with read-only repository permissions:
+`.github/workflows/ci.yml` runs on pushes to `main`, on pull requests, and via manual dispatch with read-only repository permissions:
 
 - `engine`: `cargo test --locked --all-targets` in `engine/`
 - `gateway`: `go test -v ./...` in `gateway/`
-- `sdk`: frozen pnpm install, then `pnpm --filter @solguard/sdk typecheck`
-- `web`: frozen pnpm install, then `pnpm --filter @solguard/web build` and `pnpm --filter @solguard/web typecheck`
+- `sdk`: frozen pnpm install, then `pnpm --filter @solguard/sdk test`
+- `web`: frozen pnpm install, then `pnpm --filter @solguard/web typecheck` and `pnpm --filter @solguard/web build`
 
-No remote is configured yet, so the workflow has been authored and locally reviewed but has not run on GitHub.
+## Release and milestone record
 
-## Milestone record
-
-See [`docs/ENGINEERING_LEDGER.md`](docs/ENGINEERING_LEDGER.md) for the EOS v1.0 ledger covering SG-M001.0 and SG-M001.1. Remaining platform work starts in SG-M001.2.
+- Release candidate tag: `v0.1.0-rc1` (annotated, pushed to `origin/main` at `6bf060e`).
+- Deployment manifests (SG-M006.1) are developed on `feat/sg-m006-1-deploy-manifests`.
+- Full milestone history and verification evidence: [`docs/ENGINEERING_LEDGER.md`](docs/ENGINEERING_LEDGER.md).
