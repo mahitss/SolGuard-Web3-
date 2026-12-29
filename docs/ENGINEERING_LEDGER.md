@@ -17,7 +17,7 @@ This ledger records milestone decisions, status, and verification evidence under
 | SG-M003.1 | Go API Gateway Core & Engine Client | Complete (merged to `main`) |
 | SG-M003.2 | TypeScript SDK & Next.js Console Integration | Complete (merged to `main`) |
 | SG-M004.1 | Merge SG-M003.2, CI SDK Tests & Base64 Transaction Decoder | Complete (merged to `main`) |
-| SG-M004.2 | End-to-End Base64 Decode Wiring (Gateway, SDK, Web) | Complete |
+| SG-M004.2 | End-to-End Base64 Decode Wiring (Gateway, SDK, Web) | Complete (merged to `main`) |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 
@@ -400,7 +400,7 @@ This ledger records milestone decisions, status, and verification evidence under
 
 **Date:** 2026-12-29
 
-**Branch:** `feat/sg-m004-2-wire-decode` (created from `main` at `c03d3671deac66b0b7229daa8baa025bc66f6459`; not merged into `main` and not pushed, per gated milestone instruction)
+**Branch:** `feat/sg-m004-2-wire-decode` (created from `main` at `c03d3671deac66b0b7229daa8baa025bc66f6459`; commit `dcbbbf921c265d37dd1449489ac4bd1c10438385`; approved on 2026-12-29, fast-forward merged into `main` on 2026-12-29, and pushed to `origin/main` on 2026-12-29)
 
 **Prerequisite merge:** SG-M004.1 (`feat/sg-m004-1-tx-decoder`, code commit `a3967b0c2a8138b686bcb09d87a203264d115a92`) was already an ancestor of `main` at `c03d3671deac66b0b7229daa8baa025bc66f6459` after the approved merge/push that integrated the remote PR #1 merge commit `77c1bb7`, so no additional fast-forward merge was required before branching.
 
@@ -435,7 +435,7 @@ This ledger records milestone decisions, status, and verification evidence under
 - Rate limiting, JSON-object validation, structured error envelopes, and opt-in CORS (`ALLOWED_ORIGIN`, matching-origin preflight only) are shared by `/v1/simulate` and `/v1/decode-evaluate` through the same gateway handler.
 - `engine/` was not modified; all decoded findings and error messages are rendered as escaped React text. Stale reports are cleared before each request and on failure.
 - No new dependencies; standard library Go, existing TypeScript, and existing Next.js/React stack only.
-- No `git push` was performed for SG-M004.2; it remains unmerged on `feat/sg-m004-2-wire-decode`.
+- SG-M004.2 was approved, fast-forward merged into `main` at `dcbbbf921c265d37dd1449489ac4bd1c10438385`, and pushed to `origin/main` on 2026-12-29.
 
 **Verification evidence:**
 
@@ -456,7 +456,7 @@ This ledger records milestone decisions, status, and verification evidence under
 - No authentication/API keys, TLS termination, shared/persistent rate-limit storage, observability, or deployment hardening yet; the gateway remains a local/trusted component with in-memory per-IP limits and opt-in CORS.
 - No component-level web test runner was added; web verification remains `pnpm typecheck` and `pnpm build`.
 - `DecodeEvaluateRequest` numeric/contract documentation still uses the existing JSON-number model; large `u64` exactness remains a future contract consideration.
-- SG-M004.2 remains unmerged on `feat/sg-m004-2-wire-decode` and was not pushed to `origin` per milestone instruction.
+- SG-M004.2 was approved, fast-forward merged into `main` at `dcbbbf921c265d37dd1449489ac4bd1c10438385`, and pushed to `origin/main` on 2026-12-29.
 
 ## Update protocol
 
