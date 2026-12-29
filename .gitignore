@@ -1,0 +1,48 @@
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Rust / Cargo
+target/
+**/*.rs.bk
+
+# Go
+/gateway/gateway
+/gateway/gateway.exe
+/gateway/bin/
+*.test
+coverage.out
+
+# Node / pnpm
+node_modules/
+.pnpm-store/
+.next/
+out/
+dist/
+*.tsbuildinfo
+
+# Next.js generated type declarations
+next-env.d.ts
+
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Local caches and temporary files
+.cache/
+.tmp/
+tmp/
+
+# OS / IDE artifacts
+.DS_Store
+Thumbs.db
+Desktop.ini
+.idea/
+.vscode/
+.vs/
+*.swp
+*~

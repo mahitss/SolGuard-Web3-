@@ -1,0 +1,14 @@
+{
+  "name": "solguard",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SolGuard monorepo baseline (SG-M001.1)",
+  "packageManager": "pnpm@12.18.0",
+  "engines": {
+    "node": ">=24.11.0"
+  },
+  "scripts": {
+    "build": "pnpm --filter @solguard/sdk typecheck && pnpm --filter @solguard/web build",
+    "typecheck": "pnpm --filter @solguard/sdk typecheck && pnpm --filter @solguard/web typecheck"
+  }
+}

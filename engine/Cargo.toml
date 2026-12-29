@@ -1,0 +1,11 @@
+[package]
+name = "solguard-engine"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "SolGuard transaction simulation and risk-scoring engine (scaffold)"
+publish = false
+
+[lib]
+name = "solguard_engine"
+path = "src/lib.rs"
