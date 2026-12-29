@@ -73,11 +73,13 @@ export function parseAllowlistInput(text: string): string[] {
 export function validateDecodeRequest(
   txBase64: string,
   allowlistText: string,
+  simulateRpc: boolean,
 ): DecodeRequestValidation {
   const request: DecodeEvaluateRequest = {
     // Base64 has no meaningful whitespace; strip line wraps from pasted input.
     tx_base64: txBase64.replace(/\s+/g, ""),
     allowlist: parseAllowlistInput(allowlistText),
+    ...(simulateRpc ? { simulate_rpc: true } : {}),
   };
   const bytes = encoder.encode(JSON.stringify(request)).length;
 

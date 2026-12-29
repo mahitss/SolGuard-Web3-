@@ -22,7 +22,8 @@ This ledger records milestone decisions, status, and verification evidence under
 | SG-M005.2 | Merge SG-M005.1, Optional Client X-API-Key Support & Pre-Release Freeze | Complete (merged to `main`, tagged `v0.1.0-rc1`) |
 | SG-M006.1 | Free-Tier Render Blueprint & Vercel Deployment Runbook | Complete (merged into local `main` at `f995f4d`) |
 | SG-M006.2 | v0 Decoder & Shared Engine Token (`ENGINE_AUTH_TOKEN` / `X-Engine-Token`) | Complete (merged into local `main` at `e3802d8`) |
-| SG-M007.1 | Merge SG-M006.2 + Optional Solana RPC Simulation Adapter | Complete (committed on `feat/sg-m007-1-rpc-simulation`, not merged, not pushed) |
+| SG-M007.1 | Merge SG-M006.2 + Optional Solana RPC Simulation Adapter | Complete (merged into local `main` and pushed at `8ee39c8`) |
+| SG-M007.2 | Merge SG-M007.1 + Optional simulate_rpc Flag in SDK & Web Console | Complete (committed on `feat/sg-m007-2-rpc-toggle`, not merged, not pushed) |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 
@@ -763,13 +764,60 @@ This ledger records milestone decisions, status, and verification evidence under
 - URL scheme validation rejects non-http/https schemes.
 - Gateway, SDK, and web are untouched.
 
-**Known limitations / remaining (for SG-M007.2):**
+## SG-M007.2 — Merge SG-M007.1 + Optional simulate_rpc Flag in SDK & Web Console
 
-- **Web Console toggle:** No UI toggle in `web/` to set `simulate_rpc: true`; clients must send the flag manually.
+**Status:** Complete (committed on `feat/sg-m007-2-rpc-toggle`, not merged, not pushed)
+
+**Date:** 2026-12-29
+
+**Branch:** `feat/sg-m007-2-rpc-toggle` created from `main` at `8ee39c8` (after fast-forward merging SG-M007.1 into local `main` and pushing).
+
+**Scope:** `sdk/src/types.ts`, `sdk/src/client.ts`, `sdk/test/client.test.mjs`, `web/components/Playground.tsx`, `web/components/Console.tsx`, `web/components/RiskReportPanel.tsx`, `web/lib/validate.ts`, and `docs/ENGINEERING_LEDGER.md`. No files under `engine/` or `gateway/` were modified. No new dependencies were added.
+
+**Delivered — TypeScript SDK (`sdk/`):**
+
+- `sdk/src/types.ts`: Added optional `simulate_rpc?: boolean` to `DecodeEvaluateRequest`.
+- `sdk/src/client.ts`: `decodeEvaluate()` forwards `simulate_rpc: true` on the wire when explicitly set; omits it when `false` or `undefined` so the wire stays minimal for offline decoding. The engine defaults to `false` via `#[serde(default)]`.
+- `sdk/test/client.test.mjs`: 3 new tests — `simulate_rpc: true` is serialized on the wire, `simulate_rpc` is omitted when `false`/`undefined`, and `503 rpc_not_configured` maps cleanly to `SolGuardApiError` with status 503 and code `rpc_not_configured`.
+
+**Delivered — Next.js Console (`web/`):**
+
+- `web/components/Playground.tsx`: Raw Base64 Tx mode now has an "Enrich with live RPC simulation (simulate_rpc)" checkbox toggle (default unchecked). Honest-UX copy updates dynamically:
+  - Unchecked: "Offline wire decoding only — no live SOL balances or CPI signals are fetched."
+  - Checked: "Requests getBalance + simulateTransaction on the engine's configured SOLANA_RPC_URL to compute pre/post SOL balance diffs. Requires SOLANA_RPC_URL on the engine; otherwise the gateway returns 503 rpc_not_configured."
+  - The amber disclosure box also updates dynamically to reference the simulate_rpc option.
+- `web/components/Console.tsx`: Holds `simulateRpc` state in React memory only for this tab (never persisted or logged). Passes `simulateRpc`/`onSimulateRpcChange` to Playground and includes `simulate_rpc` in the decoded request payload via `validateDecodeRequest`.
+- `web/lib/validate.ts`: `validateDecodeRequest()` accepts a `simulateRpc` boolean and includes `simulate_rpc: true` in the request payload when enabled.
+- `web/components/RiskReportPanel.tsx`: Added a clear hint for `503 rpc_not_configured` explaining that `SOLANA_RPC_URL` must be configured on the engine, plus a specific hint for `502 rpc_request_failed`.
+
+**Delivered — Security:**
+
+- `simulate_rpc` is opt-in (default `false` / unchecked).
+- `SOLANA_RPC_URL` is never exposed in `NEXT_PUBLIC_*` variables or in browser code; it remains an engine-side environment variable only.
+- API error strings are rendered as text (never `dangerouslySetInnerHTML`).
+- No new dependencies added.
+
+**Verification evidence:**
+
+| Check | Working directory | Command | Result |
+| --- | --- | --- | --- |
+| SDK tests | `sdk/` | `pnpm test` | Pass — 23 tests, 0 failed, exit 0 |
+| Web typecheck | `web/` | `pnpm typecheck` | Pass — exit 0 |
+| Web production build | `web/` | `pnpm build` | Pass — Next.js 16.5.3 compiled successfully |
+
+**Security checks:**
+
+- No `SOLANA_RPC_URL` or other secrets are embedded in `NEXT_PUBLIC_*` variables or browser bundles.
+- `simulate_rpc` defaults to `false` and must be explicitly opted into.
+- No `dangerouslySetInnerHTML` usage.
+
+**Known limitations / remaining (for SG-M007.2 follow-up / SG-M007.3):**
+
 - **Live Devnet E2E test:** No live Devnet/Mainnet RPC smoke test has been executed; all RPC tests use a local mock server.
 - **Address Lookup Table contents:** Versioned v0 messages parse structurally, but LUT account data is not loaded; instructions referencing lookup-table accounts return `unresolved_lookup_account`.
 - **Console UX polish:** No browser end-to-end automation or component test runner exists in `web/`.
 - Gateway rate limiting remains in-memory per instance; no distributed rate limiting, metrics, tracing, or alerting.
+- Dodo Payments test-mode integration and hosted URL verification remain outstanding.
 - Branch is committed locally only; not merged to `main` and not pushed to `origin`.
 
 ## Update protocol

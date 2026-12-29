@@ -272,6 +272,11 @@ export class SolGuardClient {
       tx_base64: request.tx_base64,
       allowlist: request.allowlist ?? [],
     };
+    // simulate_rpc defaults to false on the engine; forward it only when
+    // explicitly true so the wire stays minimal for offline decoding.
+    if (request.simulate_rpc === true) {
+      payload.simulate_rpc = true;
+    }
     return this.postRiskReport("/v1/decode-evaluate", payload);
   }
 

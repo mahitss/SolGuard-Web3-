@@ -103,6 +103,97 @@ test("decodeEvaluate() defaults an omitted allowlist to an empty array", async (
   );
 });
 
+test("decodeEvaluate() forwards simulate_rpc: true on the wire", async () => {
+  let capturedInit;
+  const client = new SolGuardClient({
+    baseUrl: "http://gateway.test:8080",
+    fetch: async (_url, init) => {
+      capturedInit = init;
+      return jsonResponse(SAFE_REPORT);
+    },
+  });
+
+  await client.decodeEvaluate({
+    tx_base64: "AQIDBA==",
+    allowlist: [],
+    simulate_rpc: true,
+  });
+
+  assert.equal(
+    capturedInit.body,
+    JSON.stringify({
+      tx_base64: "AQIDBA==",
+      allowlist: [],
+      simulate_rpc: true,
+    }),
+  );
+});
+
+test("decodeEvaluate() omits simulate_rpc when false or unset", async () => {
+  for (const request of [
+    { tx_base64: "AQIDBA==", allowlist: [] },
+    { tx_base64: "AQIDBA==", allowlist: [], simulate_rpc: false },
+    { tx_base64: "AQIDBA==", allowlist: [], simulate_rpc: undefined },
+  ]) {
+    let capturedInit;
+    const client = new SolGuardClient({
+      baseUrl: "http://gateway.test:8080",
+      fetch: async (_url, init) => {
+        capturedInit = init;
+        return jsonResponse(SAFE_REPORT);
+      },
+    });
+
+    await client.decodeEvaluate(request);
+
+    const body = JSON.parse(capturedInit.body);
+    assert.equal(
+      body.simulate_rpc,
+      undefined,
+      `simulate_rpc should be omitted for ${JSON.stringify(request)}`,
+    );
+    assert.equal(body.tx_base64, "AQIDBA==");
+    assert.deepEqual(body.allowlist, []);
+  }
+});
+
+test("decodeEvaluate() surfaces a 503 rpc_not_configured error", async () => {
+  const client = new SolGuardClient({
+    baseUrl: "http://gateway.test:8080",
+    fetch: async () =>
+      jsonResponse(
+        {
+          error: {
+            code: "rpc_not_configured",
+            message:
+              "RPC simulation is not configured. Set SOLANA_RPC_URL to enable simulate_rpc.",
+          },
+        },
+        503,
+      ),
+  });
+
+  await assert.rejects(
+    () =>
+      client.decodeEvaluate({
+        tx_base64: "AQIDBA==",
+        allowlist: [],
+        simulate_rpc: true,
+      }),
+    (error) => {
+      assert.ok(error instanceof SolGuardApiError);
+      assert.equal(error.name, "SolGuardApiError");
+      assert.equal(error.status, 503);
+      assert.equal(error.code, "rpc_not_configured");
+      assert.equal(
+        error.message,
+        "RPC simulation is not configured. Set SOLANA_RPC_URL to enable simulate_rpc.",
+      );
+      return true;
+    },
+  );
+});
+
 test("decodeEvaluate() surfaces a 400 decoder error with status and gateway code", async () => {
   const client = new SolGuardClient({
     baseUrl: "http://gateway.test:8080",

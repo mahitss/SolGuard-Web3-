@@ -26,6 +26,7 @@ export function Console() {
   const [allowlistText, setAllowlistText] = useState("");
   // Held in React memory only for this tab; never persisted or logged.
   const [apiKey, setApiKey] = useState("");
+  const [simulateRpc, setSimulateRpc] = useState(false);
   const [loading, setLoading] = useState(false);
   const [report, setReport] = useState<RiskReport | null>(null);
   const [requestError, setRequestError] = useState<ConsoleApiError | null>(
@@ -39,8 +40,8 @@ export function Console() {
   );
 
   const decodeValidation = useMemo(
-    () => validateDecodeRequest(txBase64, allowlistText),
-    [txBase64, allowlistText],
+    () => validateDecodeRequest(txBase64, allowlistText, simulateRpc),
+    [txBase64, allowlistText, simulateRpc],
   );
 
   const activePreset = useMemo<SamplePreset | null>(() => {
@@ -160,6 +161,8 @@ export function Console() {
           decodeValidation={decodeValidation}
           apiKey={apiKey}
           onApiKeyChange={setApiKey}
+          simulateRpc={simulateRpc}
+          onSimulateRpcChange={setSimulateRpc}
           onSubmit={handleSubmit}
           loading={loading}
         />

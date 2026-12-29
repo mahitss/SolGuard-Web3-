@@ -48,6 +48,7 @@ export interface EvaluateRequest {
 export interface DecodeEvaluateRequest {
   tx_base64: string;
   allowlist?: string[] | undefined;
+  simulate_rpc?: boolean | undefined;
 }
 
 export interface RiskFinding {

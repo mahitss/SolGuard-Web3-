@@ -28,6 +28,8 @@ interface PlaygroundProps {
   decodeValidation: DecodeRequestValidation;
   apiKey: string;
   onApiKeyChange: (value: string) => void;
+  simulateRpc: boolean;
+  onSimulateRpcChange: (value: boolean) => void;
   onSubmit: () => void | Promise<void>;
   loading: boolean;
 }
@@ -48,6 +50,8 @@ export function Playground({
   decodeValidation,
   apiKey,
   onApiKeyChange,
+  simulateRpc,
+  onSimulateRpcChange,
   onSubmit,
   loading,
 }: PlaygroundProps) {
@@ -153,17 +157,36 @@ export function Playground({
             <p className="mt-1">
               The Rust engine decodes the legacy transaction wire bytes into a
               deterministic snapshot and evaluates it with the same risk rules.
-              Raw wire bytes do <span className="font-semibold">not</span>{" "}
+              Without RPC enrichment, raw wire bytes do{" "}
+              <span className="font-semibold">not</span>{" "}
               include live SOL balances, CPI calls, or closed-account rent, so
               balance- and CPI-based findings (for example{" "}
               <code className="font-mono text-amber-100">FULL_SOL_DRAIN</code>{" "}
               or{" "}
-              <code className="font-mono text-amber-100">
-                UNKNOWN_PROGRAM_CPI
-              </code>
+              <code className="font-mono text-amber-100">UNKNOWN_PROGRAM_CPI</code>
               ) cannot be inferred from a raw transaction alone. Versioned v0
               transactions are rejected by the decoder.
             </p>
+            {simulateRpc ? (
+              <p className="mt-1.5">
+                With{" "}
+                <code className="font-mono text-amber-100">simulate_rpc</code>{" "}
+                enabled, the engine also fetches pre/post SOL lamport balances
+                via{" "}
+                <code className="font-mono text-amber-100">getBalance</code>{" "}
+                and{" "}
+                <code className="font-mono text-amber-100">simulateTransaction</code>{" "}
+                on its configured SOLANA_RPC_URL so balance-diff rules can fire
+                on real transactions.
+              </p>
+            ) : (
+              <p className="mt-1.5">
+                Enable{" "}
+                <code className="font-mono text-amber-100">simulate_rpc</code>{" "}
+                below to enrich with live RPC simulation (requires
+                SOLANA_RPC_URL on the engine).
+              </p>
+            )}
           </div>
 
           <div className="overflow-hidden rounded-xl border border-slate-800 bg-slate-950/80 focus-within:border-emerald-400/50 focus-within:ring-1 focus-within:ring-emerald-400/20">
@@ -225,6 +248,29 @@ export function Playground({
             <p className="text-xs leading-5 text-slate-500">
               Used for authority targets, delegate spenders, and allowlisted
               programs. Leave empty to evaluate with no allowlist.
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-amber-400/25 bg-amber-400/5 px-4 py-3">
+            <label
+              htmlFor="simulate-rpc"
+              className="flex items-center gap-2 cursor-pointer select-none"
+            >
+              <input
+                id="simulate-rpc"
+                type="checkbox"
+                checked={simulateRpc}
+                onChange={(event) => onSimulateRpcChange(event.target.checked)}
+                className="rounded border-amber-400/60 bg-slate-950 text-amber-400 focus:ring-amber-400/50"
+              />
+              <span className="text-sm font-medium text-slate-200">
+                Enrich with live RPC simulation (simulate_rpc)
+              </span>
+            </label>
+            <p className="mt-1.5 text-xs leading-5 text-slate-500">
+              {simulateRpc
+                ? "Requests getBalance + simulateTransaction on the engine's configured SOLANA_RPC_URL to compute pre/post SOL balance diffs. Requires SOLANA_RPC_URL on the engine; otherwise the gateway returns 503 rpc_not_configured."
+                : "Offline wire decoding only — no live SOL balances or CPI signals are fetched."}
             </p>
           </div>
         </div>

@@ -37,7 +37,15 @@ function errorHint(error: ConsoleApiError, endpoint: string): string {
     case 429:
       return "The gateway rate limit was exceeded. Wait for the sliding window to reset before retrying.";
     case 502:
+      if (error.code === "rpc_request_failed") {
+        return "The engine's RPC call failed. Confirm SOLANA_RPC_URL is reachable and the engine can connect to the Solana RPC endpoint, then retry.";
+      }
       return "The gateway could not obtain a valid response from the engine. Check that the engine is running and reachable from the gateway.";
+    case 503:
+      if (error.code === "rpc_not_configured") {
+        return "The engine has SOLANA_RPC_URL unset, so simulate_rpc cannot enrich this transaction. Enable simulate_rpc only when the engine is configured with a SOLANA_RPC_URL, or uncheck the RPC simulation toggle and retry.";
+      }
+      return "The gateway returned 503. Retry once the engine is responsive.";
     case 504:
       return "The engine did not answer within the gateway timeout. Retry once the engine is responsive.";
     default:
