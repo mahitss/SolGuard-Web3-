@@ -1,0 +1,405 @@
+//! Optional Solana JSON-RPC simulation client.
+//!
+//! SG-M007.1 adds an optional RPC adapter that enriches a decoded
+//! [`SimulationSnapshot`] with real pre/post SOL lamport balances when
+//! `SOLANA_RPC_URL` is configured. The adapter is strictly optional: when the
+//! env var is unset or empty, `POST /decode-evaluate` continues using pure
+//! offline wire decoding unchanged.
+//!
+//! The client never logs `SOLANA_RPC_URL` (which often embeds an API key in
+//! the query string) and never includes it in error messages. It uses only the
+//! Rust standard library plus the existing `serde_json` dependency — no new
+//! crates.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::time::Duration;
+
+use serde_json::Value;
+
+/// Maximum RPC response body size (1 MiB).
+pub const MAX_RPC_RESPONSE_BYTES: usize = 1024 * 1024;
+/// Default RPC request timeout.
+pub const DEFAULT_RPC_TIMEOUT: Duration = Duration::from_secs(5);
+
+const SOLANA_RPC_URL_ENV: &str = "SOLANA_RPC_URL";
+const DEFAULT_HTTP_PORT: u16 = 80;
+const DEFAULT_HTTPS_PORT: u16 = 443;
+
+/// Structured RPC error with stable machine-readable codes and HTTP statuses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RpcError {
+    /// RPC simulation requested but `SOLANA_RPC_URL` is unset or empty.
+    NotConfigured,
+    /// `SOLANA_RPC_URL` is set but not a valid http:// or https:// URL.
+    InvalidUrl,
+    /// TCP connection or HTTP request transport failure.
+    RequestFailed,
+    /// RPC request exceeded the configured timeout.
+    Timeout,
+    /// RPC response exceeded the 1 MiB size cap.
+    ResponseTooLarge,
+    /// RPC response was not valid JSON-RPC or was missing expected fields.
+    InvalidResponse,
+}
+
+impl RpcError {
+    /// Stable machine-readable error code suitable for API error envelopes.
+    #[must_use]
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NotConfigured => "rpc_not_configured",
+            Self::InvalidUrl => "rpc_invalid_url",
+            Self::RequestFailed => "rpc_request_failed",
+            Self::Timeout => "rpc_timeout",
+            Self::ResponseTooLarge => "rpc_response_too_large",
+            Self::InvalidResponse => "rpc_invalid_response",
+        }
+    }
+
+    /// HTTP status code to return for this error.
+    #[must_use]
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::NotConfigured => 503,
+            Self::InvalidUrl => 400,
+            Self::RequestFailed => 502,
+            Self::Timeout => 504,
+            Self::ResponseTooLarge => 502,
+            Self::InvalidResponse => 502,
+        }
+    }
+
+    /// Human-readable explanation that never contains the RPC URL.
+    #[must_use]
+    pub fn message(&self) -> String {
+        match self {
+            Self::NotConfigured => {
+                "RPC simulation is not configured. Set SOLANA_RPC_URL to enable simulate_rpc."
+                    .to_owned()
+            }
+            Self::InvalidUrl => {
+                "SOLANA_RPC_URL must be http:// or https:// with a host.".to_owned()
+            }
+            Self::RequestFailed => "RPC request failed.".to_owned(),
+            Self::Timeout => "RPC request timed out.".to_owned(),
+            Self::ResponseTooLarge => "RPC response exceeded the 1 MiB limit.".to_owned(),
+            Self::InvalidResponse => "RPC returned an invalid response.".to_owned(),
+        }
+    }
+}
+
+/// Result of an RPC simulation enrichment: pre and post SOL lamport balances.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RpcSimulationResult {
+    /// Signer SOL balance before simulation, in lamports.
+    pub pre_sol_lamports: u64,
+    /// Signer SOL balance after simulation, in lamports.
+    pub post_sol_lamports: u64,
+}
+
+/// Reads and validates `SOLANA_RPC_URL` from the environment.
+///
+/// Returns `Ok(None)` when unset or empty (RPC simulation disabled).
+/// Returns `Ok(Some(url))` when set and valid.
+/// Returns `Err(RpcError::InvalidUrl)` when set but not a valid http/https URL.
+pub fn rpc_url_from_env() -> Result<Option<String>, RpcError> {
+    match std::env::var(SOLANA_RPC_URL_ENV) {
+        Ok(url) if !url.is_empty() => {
+            if !validate_rpc_url(&url) {
+                return Err(RpcError::InvalidUrl);
+            }
+            Ok(Some(url))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// Validates that the URL uses `http://` or `https://` with a non-empty host.
+///
+/// Never logs the URL.
+fn validate_rpc_url(url: &str) -> bool {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return false;
+    };
+    if scheme != "http" && scheme != "https" {
+        return false;
+    }
+    // Host is the portion before the first /, ?, or #.
+    let host_end = rest
+        .find(|c| c == '/' || c == '?' || c == '#')
+        .unwrap_or(rest.len());
+    let host = &rest[..host_end];
+    !host.is_empty() && host.is_ascii() && !host.contains(' ')
+}
+
+/// RPC client for Solana JSON-RPC simulation.
+pub struct SolanaRpcClient {
+    host: String,
+    port: u16,
+    path: String,
+    timeout: Duration,
+}
+
+impl SolanaRpcClient {
+    /// Creates a client from a validated RPC URL.
+    pub fn new(url: String, timeout: Duration) -> Self {
+        let (host, port, path) = parse_url(&url);
+        Self {
+            host,
+            port,
+            path,
+            timeout,
+        }
+    }
+
+    /// Simulates a transaction and returns pre/post SOL lamport balances.
+    ///
+    /// Calls `getBalance` for the signer (pre balance) and
+    /// `simulateTransaction` (post balance). Never logs the RPC URL.
+    pub fn simulate(
+        &self,
+        tx_base64: &str,
+        signer_pubkey: &str,
+    ) -> Result<RpcSimulationResult, RpcError> {
+        let pre = self.get_balance(signer_pubkey)?;
+        let post = self.simulate_transaction(tx_base64, signer_pubkey)?;
+        Ok(RpcSimulationResult {
+            pre_sol_lamports: pre,
+            post_sol_lamports: post,
+        })
+    }
+
+    /// Calls the `getBalance` JSON-RPC method for a pubkey.
+    fn get_balance(&self, pubkey: &str) -> Result<u64, RpcError> {
+        let params = serde_json::json!([pubkey, {}]);
+        let body = serde_json::to_string(&jsonrpc_request(1, "getBalance", &[params]))
+            .map_err(|_| RpcError::InvalidResponse)?;
+        let response = self.post_json(&body)?;
+        let result = extract_result(&response)?;
+        result.as_u64().ok_or(RpcError::InvalidResponse)
+    }
+
+    /// Calls the `simulateTransaction` JSON-RPC method.
+    fn simulate_transaction(
+        &self,
+        tx_base64: &str,
+        signer_pubkey: &str,
+    ) -> Result<u64, RpcError> {
+        let params = serde_json::json!([
+            tx_base64,
+            {
+                "encoding": "base64",
+                "sigVerify": false,
+                "replaceRecentBlockhash": true,
+                "accounts": [signer_pubkey]
+            }
+        ]);
+        let body = serde_json::to_string(&jsonrpc_request(2, "simulateTransaction", &[params]))
+            .map_err(|_| RpcError::InvalidResponse)?;
+        let response = self.post_json(&body)?;
+        let result = extract_result(&response)?;
+        let accounts = result
+            .get("value")
+            .and_then(|v| v.get("accounts"))
+            .and_then(|v| v.as_array())
+            .ok_or(RpcError::InvalidResponse)?;
+        let first = accounts.first().ok_or(RpcError::InvalidResponse)?;
+        first
+            .get("lamports")
+            .and_then(Value::as_u64)
+            .ok_or(RpcError::InvalidResponse)
+    }
+
+    /// Sends an HTTP POST JSON request to the RPC endpoint.
+    ///
+    /// Enforces the connection timeout and 1 MiB response size cap. Never
+    /// logs the RPC URL.
+    fn post_json(&self, body: &str) -> Result<Value, RpcError> {
+        let socket_addr = format!("{}:{}", self.host, self.port)
+            .parse::<std::net::SocketAddr>()
+            .map_err(|_| RpcError::RequestFailed)?;
+
+        let mut stream = TcpStream::connect_timeout(&socket_addr, self.timeout)
+            .map_err(|_| RpcError::RequestFailed)?;
+        stream
+            .set_read_timeout(Some(self.timeout))
+            .map_err(|_| RpcError::RequestFailed)?;
+        stream
+            .set_write_timeout(Some(self.timeout))
+            .map_err(|_| RpcError::RequestFailed)?;
+
+        let request = format!(
+            "POST {} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            self.path, self.host, body.len(), body
+        );
+        stream
+            .write_all(request.as_bytes())
+            .map_err(|_| RpcError::RequestFailed)?;
+
+        let mut reader = BufReader::new(stream);
+
+        // Read and discard the status line.
+        let mut status_line = String::new();
+        reader
+            .read_line(&mut status_line)
+            .map_err(|_| RpcError::RequestFailed)?;
+
+        // Read and discard headers until the blank line.
+        loop {
+            let mut line = String::new();
+            let bytes = reader
+                .read_line(&mut line)
+                .map_err(|_| RpcError::RequestFailed)?;
+            if bytes == 0 || line == "\r\n" || line == "\n" {
+                break;
+            }
+        }
+
+        // Read the body with a 1 MiB cap.
+        let mut body = Vec::new();
+        let mut limited = reader.take(MAX_RPC_RESPONSE_BYTES as u64 + 1);
+        limited
+            .read_to_end(&mut body)
+            .map_err(|_| RpcError::RequestFailed)?;
+        if body.len() > MAX_RPC_RESPONSE_BYTES {
+            return Err(RpcError::ResponseTooLarge);
+        }
+
+        serde_json::from_slice(&body).map_err(|_| RpcError::InvalidResponse)
+    }
+}
+
+/// Parses a validated RPC URL into (host, port, path).
+///
+/// Never logs the URL.
+fn parse_url(url: &str) -> (String, u16, String) {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let (host_part, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let path = if path.is_empty() { "/".to_owned() } else { format!("/{path}") };
+    let (host, port) = if let Some((h, p)) = host_part.split_once(':') {
+        (h.to_owned(), p.parse().unwrap_or(DEFAULT_HTTP_PORT))
+    } else {
+        let default_port = if url.starts_with("https://") {
+            DEFAULT_HTTPS_PORT
+        } else {
+            DEFAULT_HTTP_PORT
+        };
+        (host_part.to_owned(), default_port)
+    };
+    (host, port, path)
+}
+
+/// Builds a JSON-RPC 2.0 request value.
+fn jsonrpc_request(id: u64, method: &str, params: &[Value]) -> Value {
+    serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "method": method,
+        "params": params,
+    })
+}
+
+/// Extracts the `result` field from a JSON-RPC response, rejecting responses
+/// that contain an `error` field.
+fn extract_result<'a>(response: &'a Value) -> Result<&'a Value, RpcError> {
+    if response.get("error").is_some() {
+        return Err(RpcError::InvalidResponse);
+    }
+    response.get("result").ok_or(RpcError::InvalidResponse)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_rpc_url_rejects_invalid_inputs() {
+        assert!(!validate_rpc_url("not-a-url"));
+        assert!(!validate_rpc_url("ws://example.com"));
+        assert!(!validate_rpc_url("http://"));
+        assert!(!validate_rpc_url("http:// "));
+        assert!(validate_rpc_url("http://127.0.0.1"));
+        assert!(validate_rpc_url("https://api.mainnet-beta.solana.com"));
+        assert!(validate_rpc_url("http://127.0.0.1:8888/rpc"));
+    }
+
+    #[test]
+    fn rpc_error_codes_and_statuses() {
+        assert_eq!(RpcError::NotConfigured.code(), "rpc_not_configured");
+        assert_eq!(RpcError::NotConfigured.status(), 503);
+        assert_eq!(RpcError::InvalidUrl.code(), "rpc_invalid_url");
+        assert_eq!(RpcError::InvalidUrl.status(), 400);
+        assert_eq!(RpcError::RequestFailed.code(), "rpc_request_failed");
+        assert_eq!(RpcError::RequestFailed.status(), 502);
+        assert_eq!(RpcError::Timeout.code(), "rpc_timeout");
+        assert_eq!(RpcError::Timeout.status(), 504);
+        assert_eq!(RpcError::ResponseTooLarge.code(), "rpc_response_too_large");
+        assert_eq!(RpcError::ResponseTooLarge.status(), 502);
+        assert_eq!(RpcError::InvalidResponse.code(), "rpc_invalid_response");
+        assert_eq!(RpcError::InvalidResponse.status(), 502);
+    }
+
+    #[test]
+    fn rpc_error_messages_do_not_contain_url() {
+        const URL: &str = "https://api.helius.xyz/v0/?api-key=secret-key-12345";
+        for error in [
+            RpcError::NotConfigured,
+            RpcError::InvalidUrl,
+            RpcError::RequestFailed,
+            RpcError::Timeout,
+            RpcError::ResponseTooLarge,
+            RpcError::InvalidResponse,
+        ] {
+            let msg = error.message();
+            assert!(!msg.contains(URL), "message leaked RPC URL: {msg}");
+            assert!(!msg.contains("api-key"), "message leaked API key hint: {msg}");
+            assert!(!msg.contains("helius"), "message leaked host: {msg}");
+        }
+    }
+
+    #[test]
+    fn extract_result_rejects_jsonrpc_error() {
+        let response = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "error": {"code": -32600, "message": "Internal error"}
+        });
+        assert_eq!(
+            extract_result(&response).unwrap_err(),
+            RpcError::InvalidResponse
+        );
+    }
+
+    #[test]
+    fn extract_result_returns_result_field() {
+        let response = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": {"value": 1000000}
+        });
+        if let Ok(result) = extract_result(&response) {
+            assert_eq!(result.get("value").and_then(Value::as_u64), Some(1000000));
+        } else {
+            assert!(false, "extract_result must succeed for a valid response");
+        }
+    }
+
+    #[test]
+    fn parse_url_extracts_host_port_and_path() {
+        let (host, port, path) = parse_url("http://127.0.0.1:8888/rpc");
+        assert_eq!(host, "127.0.0.1");
+        assert_eq!(port, 8888);
+        assert_eq!(path, "/rpc");
+
+        let (host, port, path) = parse_url("https://api.mainnet-beta.solana.com");
+        assert_eq!(host, "api.mainnet-beta.solana.com");
+        assert_eq!(port, 443);
+        assert_eq!(path, "/");
+
+        let (host, port, path) = parse_url("http://localhost");
+        assert_eq!(host, "localhost");
+        assert_eq!(port, 80);
+        assert_eq!(path, "/");
+    }
+}

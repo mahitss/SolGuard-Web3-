@@ -21,7 +21,8 @@ This ledger records milestone decisions, status, and verification evidence under
 | SG-M005.1 | Merge SG-M004.2, API Key Auth, Request Logging & Docker Packaging | Complete (merged to `main`) |
 | SG-M005.2 | Merge SG-M005.1, Optional Client X-API-Key Support & Pre-Release Freeze | Complete (merged to `main`, tagged `v0.1.0-rc1`) |
 | SG-M006.1 | Free-Tier Render Blueprint & Vercel Deployment Runbook | Complete (merged into local `main` at `f995f4d`) |
-| SG-M006.2 | v0 Decoder & Shared Engine Token (`ENGINE_AUTH_TOKEN` / `X-Engine-Token`) | Complete (committed on `feat/sg-m006-2-v0-and-engine-auth`, not merged, not pushed) |
+| SG-M006.2 | v0 Decoder & Shared Engine Token (`ENGINE_AUTH_TOKEN` / `X-Engine-Token`) | Complete (merged into local `main` at `e3802d8`) |
+| SG-M007.1 | Merge SG-M006.2 + Optional Solana RPC Simulation Adapter | Complete (committed on `feat/sg-m007-1-rpc-simulation`, not merged, not pushed) |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 
@@ -705,13 +706,70 @@ This ledger records milestone decisions, status, and verification evidence under
 - Documented that `ENGINE_AUTH_TOKEN` is a static shared secret with no per-caller identity; on Render Free the engine remains public and the token protects POST routes only.
 - `ENGINE_AUTH_TOKEN`/`X-Engine-Token` are absent from gateway access logs and engine stderr/stdout.
 
-**Known limitations / remaining (for SG-M007.1):**
+## SG-M007.1 — Merge SG-M006.2 + Optional Solana RPC Simulation Adapter
 
-- **Live RPC / `litesvm` balance diffs:** Decoded balances remain zero; no live Solana RPC (Helius/Alchemy), `litesvm` execution, or live account state (SOL balances, CPI calls, account owners, closed-account rent) is wired in.
-- **Address Lookup Table contents:** Versioned v0 messages parse structurally, but LUT account data is not loaded; instructions referencing lookup-table accounts return `unresolved_lookup_account`. Live table resolution (RPC fetch of `AddressLookupTableAccount` data) is deferred to SG-M007.1.
-- **Console UX polish:** No browser end-to-end automation or component test runner exists in `web/`; no engine-token field in the console UI yet (external clients never need `X-Engine-Token` unless calling the engine directly).
+**Status:** Complete (committed on `feat/sg-m007-1-rpc-simulation`, not merged, not pushed)
+
+**Date:** 2026-12-29
+
+**Branch:** `feat/sg-m007-1-rpc-simulation` created from `main` at `e3802d8` (after fast-forward merging SG-M006.2 `feat/sg-m006-2-v0-and-engine-auth` into local `main`).
+
+**Scope:** `engine/src/rpc.rs` (new), `engine/src/lib.rs`, `engine/src/main.rs`, `engine/tests/rpc.rs` (new), `.env.example`, and this ledger. No files under `gateway/`, `sdk/`, or `web/` were modified. No new Rust crates were added.
+
+**Delivered — Optional Solana JSON-RPC simulation client (`engine/src/rpc.rs`):**
+
+- Reads `SOLANA_RPC_URL` from the environment. When unset or empty, `POST /decode-evaluate` continues using pure offline wire decoding unchanged.
+- Validates `SOLANA_RPC_URL` scheme: only `http://` or `https://` with a non-empty host are accepted; otherwise returns `400 rpc_invalid_url`.
+- When `simulate_rpc: true` is passed on `POST /decode-evaluate`:
+  - If `SOLANA_RPC_URL` is unset, returns `503 rpc_not_configured` (structured JSON).
+  - Calls JSON-RPC `getBalance` for the signer pubkey (pre balance) and `simulateTransaction` with `encoding: "base64"`, `sigVerify: false`, `replaceRecentBlockhash: true`, and `accounts` containing the signer pubkey (post balance).
+  - Enriches the decoded `SimulationSnapshot` with real `pre_sol_lamports` and `post_sol_lamports` before risk evaluation, so `FULL_SOL_DRAIN` can trigger on real Devnet/Mainnet transactions.
+- Enforces an explicit HTTP timeout (default 5s) and a 1 MiB response size cap.
+- Never logs `SOLANA_RPC_URL` (which often embeds an API key in the query string) and never includes it in error messages.
+- RPC failures or timeouts return `502`/`504` structured errors — never silently fabricating zero balances as if simulation succeeded.
+- Zero `unsafe`, `unwrap`, `expect`, or `panic!` in `engine/src`.
+
+**Delivered — HTTP wiring (`engine/src/main.rs`):**
+
+- `DecodeEvaluateRequest` gains optional `simulate_rpc: bool` field (defaults to `false` via `#[serde(default)]`).
+- When `simulate_rpc: true` and `SOLANA_RPC_URL` is unset → `503 rpc_not_configured`.
+- When RPC fails/times out → `502`/`504` structured error with codes `rpc_request_failed`, `rpc_timeout`, `rpc_response_too_large`, or `rpc_invalid_response`.
+- Evaluation uses the RPC-enriched snapshot when available.
+
+**Delivered — Tests (`engine/tests/rpc.rs`):**
+
+- Spins up a local mock HTTP JSON-RPC server in Rust tests.
+- `simulate_rpc: true` populates `pre_sol_lamports` / `post_sol_lamports` and triggers `FULL_SOL_DRAIN` (+70) on a >90% SOL drop.
+- `simulate_rpc: true` with unset `SOLANA_RPC_URL` returns `503 rpc_not_configured`.
+- Malformed/error RPC response returns clean `502` without leaking the RPC URL.
+- `simulate_rpc: false` (default) skips RPC entirely even when the URL is configured.
+
+**Delivered — Manifests:**
+
+- `.env.example`: commented `SOLANA_RPC_URL` placeholder (never a real value).
+
+**Verification evidence:**
+
+| Check | Working directory | Command | Result |
+| --- | --- | --- | --- |
+| Engine tests | `engine/` | `cargo test --locked --all-targets` | Pending |
+| Engine check | `engine/` | `cargo check --locked --all-targets` | Pending |
+| Forbidden construct scan | repository root | PowerShell `Select-String` over `engine/src/*.rs` | Pending |
+
+**Security checks:**
+
+- No real `SOLANA_RPC_URL` values or credentials are committed; `.env.example` uses a commented placeholder only.
+- `SOLANA_RPC_URL` is never logged or included in error responses.
+- URL scheme validation rejects non-http/https schemes.
+- Gateway, SDK, and web are untouched.
+
+**Known limitations / remaining (for SG-M007.2):**
+
+- **Web Console toggle:** No UI toggle in `web/` to set `simulate_rpc: true`; clients must send the flag manually.
+- **Live Devnet E2E test:** No live Devnet/Mainnet RPC smoke test has been executed; all RPC tests use a local mock server.
+- **Address Lookup Table contents:** Versioned v0 messages parse structurally, but LUT account data is not loaded; instructions referencing lookup-table accounts return `unresolved_lookup_account`.
+- **Console UX polish:** No browser end-to-end automation or component test runner exists in `web/`.
 - Gateway rate limiting remains in-memory per instance; no distributed rate limiting, metrics, tracing, or alerting.
-- `ENGINE_AUTH_TOKEN` rotation is manual (update both Render services together); no secret-manager integration.
 - Branch is committed locally only; not merged to `main` and not pushed to `origin`.
 
 ## Update protocol

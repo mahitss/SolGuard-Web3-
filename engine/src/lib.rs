@@ -4,17 +4,24 @@
 //! risk-evaluation model and five threat rules from SG-M002.1. SG-M004.1 adds a
 //! bounds-checked decoder for legacy Solana wire transactions, and SG-M006.2
 //! extends it to versioned v0 messages with Address Lookup Table section
-//! parsing. Live runtime simulation and RPC integration remain deferred.
+//! parsing. SG-M007.1 adds an optional Solana JSON-RPC simulation adapter
+//! (`SOLANA_RPC_URL`) that enriches decoded snapshots with real pre/post SOL
+//! lamport balances; live RPC integration is disabled by default.
 
 use serde::Serialize;
 
 pub mod decoder;
+pub mod rpc;
 pub mod rules;
 pub mod types;
 
 pub use decoder::{
     DecodeError, MAX_BASE64_INPUT_LEN, MAX_TRANSACTION_BYTES, decode_base64_transaction,
     decode_transaction_bytes, encode_pubkey,
+};
+pub use rpc::{
+    DEFAULT_RPC_TIMEOUT, MAX_RPC_RESPONSE_BYTES, RpcError, RpcSimulationResult, SolanaRpcClient,
+    rpc_url_from_env,
 };
 pub use rules::{
     CLOSE_ACCOUNT_SWEEP_IMPACT, FULL_SOL_DRAIN_IMPACT, MAX_RISK_SCORE, RULE_CLOSE_ACCOUNT_SWEEP,

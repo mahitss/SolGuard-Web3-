@@ -8,7 +8,10 @@
 //!   to `127.0.0.1:8080`. `GET /health`, `POST /evaluate`, and
 //!   `POST /decode-evaluate` are supported. When `ENGINE_AUTH_TOKEN` is set and
 //!   non-empty, `POST` routes require a matching `X-Engine-Token` header;
-//!   `GET /health` remains unauthenticated.
+//!   `GET /health` remains unauthenticated. When `SOLANA_RPC_URL` is set and
+//!   `simulate_rpc: true` is passed on `POST /decode-evaluate`, the engine
+//!   enriches the decoded snapshot with real pre/post SOL lamport balances
+//!   from a JSON-RPC `simulateTransaction` call.
 //! * `--help` / `-h`: print usage.
 //!
 //! Running the binary with no arguments is equivalent to `--serve` with the
@@ -22,7 +25,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use solguard_engine::{
-    DecodeError, EvaluateRequest, decode_base64_transaction, evaluate_risk, health,
+    DecodeError, EvaluateRequest, RpcError, decode_base64_transaction, evaluate_risk, health,
+    rpc_url_from_env, rpc::DEFAULT_RPC_TIMEOUT,
 };
 
 /// Hard cap applied before any JSON parsing (1 MiB).
@@ -51,6 +55,8 @@ enum EvaluationError {
     InvalidDecodeJson,
     Decode(DecodeError),
     EncodeFailed,
+    RpcNotConfigured,
+    RpcError(RpcError),
 }
 
 impl EvaluationError {
@@ -60,6 +66,8 @@ impl EvaluationError {
             Self::InvalidJson | Self::InvalidDecodeJson => "invalid_json",
             Self::Decode(error) => error.code(),
             Self::EncodeFailed => "internal_error",
+            Self::RpcNotConfigured => "rpc_not_configured",
+            Self::RpcError(error) => error.code(),
         }
     }
 
@@ -76,6 +84,11 @@ impl EvaluationError {
             }
             Self::Decode(error) => error.message().to_owned(),
             Self::EncodeFailed => "Failed to encode risk report.".to_owned(),
+            Self::RpcNotConfigured => {
+                "RPC simulation is not configured. Set SOLANA_RPC_URL to enable simulate_rpc."
+                    .to_owned()
+            }
+            Self::RpcError(error) => error.message(),
         }
     }
 }
@@ -84,6 +97,8 @@ impl EvaluationError {
 struct DecodeEvaluateRequest {
     tx_base64: String,
     allowlist: Vec<String>,
+    #[serde(default)]
+    simulate_rpc: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -337,6 +352,13 @@ fn evaluate_request_bytes(input: &[u8]) -> Result<Vec<u8>, EvaluationError> {
 
 /// Enforces the 1 MiB cap before parsing and decodes a JSON
 /// `DecodeEvaluateRequest` into JSON `RiskReport` bytes.
+///
+/// When `simulate_rpc` is true and `SOLANA_RPC_URL` is configured, the decoded
+/// snapshot is enriched with real pre/post SOL lamport balances from a JSON-RPC
+/// `simulateTransaction` call before risk evaluation. When `simulate_rpc` is
+/// true but `SOLANA_RPC_URL` is unset, returns a `503 rpc_not_configured`
+/// error. RPC failures return `502`/`504` structured errors and never
+/// fabricate zero balances as if simulation succeeded.
 fn decode_evaluate_request_bytes(input: &[u8]) -> Result<Vec<u8>, EvaluationError> {
     if input.len() > MAX_INPUT_BYTES {
         return Err(EvaluationError::PayloadTooLarge);
@@ -344,8 +366,22 @@ fn decode_evaluate_request_bytes(input: &[u8]) -> Result<Vec<u8>, EvaluationErro
 
     let request: DecodeEvaluateRequest =
         serde_json::from_slice(input).map_err(|_| EvaluationError::InvalidDecodeJson)?;
-    let snapshot =
+    let mut snapshot =
         decode_base64_transaction(&request.tx_base64).map_err(EvaluationError::Decode)?;
+
+    if request.simulate_rpc {
+        let rpc_url = rpc_url_from_env().map_err(|_| EvaluationError::RpcError(RpcError::InvalidUrl))?;
+        let Some(rpc_url) = rpc_url else {
+            return Err(EvaluationError::RpcNotConfigured);
+        };
+        let client = solguard_engine::rpc::SolanaRpcClient::new(rpc_url, DEFAULT_RPC_TIMEOUT);
+        let result = client
+            .simulate(&request.tx_base64, &snapshot.signer_pubkey)
+            .map_err(EvaluationError::RpcError)?;
+        snapshot.pre_sol_lamports = result.pre_sol_lamports;
+        snapshot.post_sol_lamports = result.post_sol_lamports;
+    }
+
     let allowlist: Vec<&str> = request.allowlist.iter().map(String::as_str).collect();
     let report = evaluate_risk(&snapshot, &allowlist);
 
@@ -359,6 +395,8 @@ fn evaluation_error_response(error: EvaluationError) -> HttpResponse {
         | EvaluationError::InvalidDecodeJson
         | EvaluationError::Decode(_) => 400,
         EvaluationError::EncodeFailed => 500,
+        EvaluationError::RpcNotConfigured => 503,
+        EvaluationError::RpcError(error) => error.status(),
     };
 
     HttpResponse::error(status, error.code(), &error.message())
