@@ -12,7 +12,8 @@ This ledger records milestone decisions, status, and verification evidence under
 | --- | --- | --- |
 | SG-M001.0 | Workspace Discovery & Baseline Investigation | Approved |
 | SG-M001.1 | Monorepo Scaffold, Git Init & Baseline CI | Complete |
-| SG-M002.1 | Rust Risk-Scoring Engine Core | Complete |
+| SG-M002.1 | Rust Risk-Scoring Engine Core | Complete (merged to `main`) |
+| SG-M002.2 | Engine JSON API & Local Evaluation Server | Complete |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 
@@ -69,9 +70,9 @@ This ledger records milestone decisions, status, and verification evidence under
 
 ## SG-M002.1 — Rust Risk-Scoring Engine Core
 
-**Status:** Complete
+**Status:** Complete (merged to `main`)
 
-**Branch:** `feat/sg-m002-1-rust-risk-engine` (created from `main` at `0047427498563ee4df9632022f8ae296dc98838b`; not merged or pushed)
+**Branch:** `feat/sg-m002-1-rust-risk-engine` (created from `main` at `0047427498563ee4df9632022f8ae296dc98838b`; fast-forward merged into `main` at `8b1ef7c834dedc7e861ade59f99f2dd7246c26ec` on 2026-12-29 and pushed to `origin` at `https://github.com/mahitss/SolGuard-Web3-`)
 
 **Scope:** Pure deterministic risk model and five threat rules inside `engine/`, with comprehensive unit and adversarial tests. `gateway/`, `sdk/`, and `web/` were not modified.
 
@@ -114,7 +115,64 @@ This ledger records milestone decisions, status, and verification evidence under
 - No `litesvm`, Solana SDK, Anchor IDL, RPC, or live simulation integration yet; no accounts are fetched or executed.
 - Instruction summaries must be populated by a future decoder; missing decoded fields cause the related rule to skip that instruction.
 - No JSON serialization layer for reports yet; no `serde` dependency was added in this milestone.
-- Gateway integration, SDK client methods, web console wiring, and hosted CI execution remain future work.
+- Gateway integration, SDK client methods, and web console wiring remain future work. Hosted CI for `main` passed after the remote was configured (`CI` run `52498410704`).
+
+## SG-M002.2 — Engine JSON API & Local Evaluation Server
+
+**Status:** Complete
+
+**Date:** 2026-12-29
+
+**Branch:** `feat/sg-m002-2-engine-json-api` (created from `main` at `8b1ef7c834dedc7e861ade59f99f2dd7246c26ec`; pushed to `origin` at `https://github.com/mahitss/SolGuard-Web3-`, not merged into `main`, pending approval)
+
+**Prerequisite merge:** `feat/sg-m002-1-rust-risk-engine` was fast-forward merged into `main` (`main` moved from `0047427498563ee4df9632022f8ae296dc98838b` to `8b1ef7c834dedc7e861ade59f99f2dd7246c26ec`) before creating this feature branch.
+
+**Scope:** JSON serialization contract, zero-framework engine binary (`--stdin`, `--health`, local HTTP server), bounded input handling, integration tests, and ledger update. `gateway/`, `sdk/`, and `web/` were not modified.
+
+**Delivered:**
+
+- `engine/Cargo.toml` / `engine/Cargo.lock`: added only `serde = { version = "1", features = ["derive"] }` and `serde_json = "1"` (resolved `serde 1.0.230`, `serde_json 1.0.157`). No Tokio, Axum, Actix, `litesvm`, or Solana crates.
+- `engine/src/types.rs`: `Serialize` + `Deserialize` derives on `SimulationSnapshot`, `InstructionSummary`, `CpiCall`, `ClosedAccount`, `AuthorityType`, `RiskSeverity`, `RiskFinding`, and `RiskReport`; added `EvaluateRequest { snapshot, allowlist }`. `RiskFinding.rule_id` and `title` are now `String` so reports can round-trip through JSON; rule evaluations and scores are unchanged.
+- `engine/src/lib.rs`: re-exports `EvaluateRequest`; `EngineHealth` derives `Serialize`. Existing `health()`/`ENGINE_VERSION` API is intact.
+- `engine/src/rules.rs`: finding construction adapted to owned `String` fields; thresholds and scoring behavior unchanged.
+- `engine/src/main.rs`: zero-framework binary supporting `--stdin`, `--health`, `--serve [ADDR]` (default `127.0.0.1:8080`; no arguments also starts the server), and `--help`. HTTP routes are `GET /health` and `POST /evaluate`.
+- `engine/tests/json_api.rs`: 11 integration tests covering clean and multi-rule JSON round-trips, stdin drain evaluation, exact-limit acceptance, malformed JSON, oversized CLI and HTTP input, health, argument errors, and HTTP routing.
+- `engine/tests/risk_engine.rs`: one line updated for `rule_id: String`; all 27 original rule tests remain.
+
+**JSON contract:**
+
+- Field names use Rust `snake_case` names exactly as declared on the DTOs. Enum values use variant names: `MintTokens`, `FreezeAccount`, `AccountOwner`; `Safe`, `Caution`, `CriticalBlock`.
+- `EvaluateRequest`: `{ "snapshot": SimulationSnapshot, "allowlist": [String] }`.
+- Success output: `RiskReport`: `{ "score": u8, "severity": RiskSeverity, "findings": [{ "rule_id": String, "title": String, "score_impact": u8, "reason": String }] }`.
+- Error output on stderr (CLI) or as the HTTP response body: `{ "error": { "code": String, "message": String } }` with no stack traces or internal file paths. Key codes: `invalid_json`, `payload_too_large`, `invalid_arguments`, `length_required`, `invalid_request`, `not_found`, `method_not_allowed`, `request_headers_too_large`, `http_version_not_supported`, `bind_failed`, `io_error`, `internal_error`.
+
+**CLI and HTTP security controls:**
+
+- Hard input cap of `1,048,576` bytes (1 MiB) enforced before JSON parsing for both `--stdin` and `POST /evaluate`.
+- `--stdin` reads at most `1 MiB + 1` bytes to detect overflow without unbounded allocation. HTTP rejects a declared `Content-Length > 1 MiB` with `413` before reading the body, and never allocates a body beyond the cap.
+- HTTP request lines/headers are capped at 16 KiB total and 100 headers; connection read/write timeout is 5 seconds; server binds loopback by default and handles one request per connection with `Connection: close`.
+- Exit codes: `0` success, `1` malformed/oversized input, I/O, encoding, or bind failure, `2` invalid CLI arguments.
+- `engine/src` contains no `unsafe`, `unwrap`, `expect`, `panic!`, `unreachable!`, `todo!`, or `unimplemented!` tokens.
+
+**Local verification evidence:**
+
+| Check | Working directory | Command | Result |
+| --- | --- | --- | --- |
+| Full engine tests | `engine/` | `cargo test --all-targets` | Pass — 40 tests total (2 library unit tests, 27 risk-engine integration tests, 11 JSON/CLI/HTTP integration tests; binary harness 0 tests), 0 failed |
+| All-target compilation check | `engine/` | `cargo check --all-targets` | Pass |
+| Locked CI-equivalent engine test | `engine/` | `cargo test --locked --all-targets` | Pass |
+| Scope check | repository root | `git diff --stat main...HEAD` | Only `engine/` and this ledger changed |
+| Git cleanliness | repository root | `git status` | Clean after milestone commit |
+| Hosted CI (feature code commit `3b7003a`) | GitHub Actions | `gh workflow run ci.yml --ref feat/sg-m002-2-engine-json-api` | Pass — run `52498589071`: Engine (Rust), Gateway (Go), SDK (TypeScript), and Web (Next.js) all green |
+| Hosted CI (`main`) | GitHub Actions | push of `main` at `8b1ef7c` | Pass — run `52498410704` all jobs green |
+
+**Remaining limitations / deferred to SG-M003.1:**
+
+- Go gateway integration is not implemented yet; SG-M003.1 must add the gateway client for `POST /evaluate` (or process-level `--stdin`) against this contract.
+- No raw base64/versioned transaction decoding, `litesvm`, Anchor IDL handling, RPC calls, or live token-account diff extraction yet; `EvaluateRequest.snapshot` must be pre-decoded.
+- No generated OpenAPI/JSON Schema artifact or shared DTO codegen yet; the Rust DTOs and `engine/tests/json_api.rs` are the contract source.
+- The local HTTP server is a loopback development boundary: no TLS, auth, rate limiting, chunked transfer encoding, keep-alive, or graceful shutdown. Requests require `Content-Length`; it is not intended for direct public exposure.
+- SG-M002.2 remains unmerged on its feature branch pending approval. Its code commit `3b7003a` passed hosted CI (`CI` run `52498589071`); later ledger-only commits are documentation updates.
 
 ## Update protocol
 

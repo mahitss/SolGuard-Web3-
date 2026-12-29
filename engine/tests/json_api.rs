@@ -1,0 +1,470 @@
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{Shutdown, TcpStream};
+use std::process::{Child, Command, Output, Stdio};
+use std::time::Duration;
+
+use serde_json::Value;
+use solguard_engine::{
+    AuthorityType, ClosedAccount, CpiCall, EvaluateRequest, InstructionSummary, RiskReport,
+    RiskSeverity, SimulationSnapshot, UNLIMITED_APPROVAL_THRESHOLD, evaluate_risk,
+};
+
+const ENGINE_BIN: &str = env!("CARGO_BIN_EXE_solguard-engine");
+const MAX_INPUT_BYTES: usize = 1024 * 1024;
+const TOKEN_PROGRAM: &str = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+const SIGNER: &str = "SignerPubkey111111111111111111111111111111";
+const VERIFIED: &str = "VerifiedPubkey1111111111111111111111111111";
+const ATTACKER: &str = "AttackerPubkey1111111111111111111111111111";
+
+fn evaluate_request(request: &EvaluateRequest) -> RiskReport {
+    let allowlist: Vec<&str> = request.allowlist.iter().map(String::as_str).collect();
+    evaluate_risk(&request.snapshot, &allowlist)
+}
+
+fn clean_request() -> EvaluateRequest {
+    EvaluateRequest {
+        snapshot: SimulationSnapshot {
+            signer_pubkey: SIGNER.to_owned(),
+            pre_sol_lamports: 1_000_000_000,
+            post_sol_lamports: 999_999_000,
+            has_incoming_asset_swap: false,
+            instructions: vec![
+                InstructionSummary {
+                    program_id: TOKEN_PROGRAM.to_owned(),
+                    instruction_name: "SetAuthority".to_owned(),
+                    authority_type: Some(AuthorityType::MintTokens),
+                    authority_target: Some(SIGNER.to_owned()),
+                    ..InstructionSummary::default()
+                },
+                InstructionSummary {
+                    program_id: TOKEN_PROGRAM.to_owned(),
+                    instruction_name: "SetAuthority".to_owned(),
+                    authority_type: Some(AuthorityType::FreezeAccount),
+                    authority_target: Some(VERIFIED.to_owned()),
+                    ..InstructionSummary::default()
+                },
+                InstructionSummary {
+                    program_id: TOKEN_PROGRAM.to_owned(),
+                    instruction_name: "SetAuthority".to_owned(),
+                    authority_type: Some(AuthorityType::AccountOwner),
+                    authority_target: Some(SIGNER.to_owned()),
+                    ..InstructionSummary::default()
+                },
+                InstructionSummary {
+                    program_id: TOKEN_PROGRAM.to_owned(),
+                    instruction_name: "ApproveChecked".to_owned(),
+                    delegate_amount: Some(UNLIMITED_APPROVAL_THRESHOLD - 1),
+                    spender: Some(VERIFIED.to_owned()),
+                    ..InstructionSummary::default()
+                },
+                InstructionSummary {
+                    program_id: TOKEN_PROGRAM.to_owned(),
+                    instruction_name: "Transfer".to_owned(),
+                    destination: Some(VERIFIED.to_owned()),
+                    ..InstructionSummary::default()
+                },
+            ],
+            cpi_calls: vec![CpiCall {
+                program_id: VERIFIED.to_owned(),
+            }],
+            closed_token_accounts: vec![ClosedAccount {
+                destination: SIGNER.to_owned(),
+                rent_lamports: 2_039_280,
+            }],
+        },
+        allowlist: vec![VERIFIED.to_owned()],
+    }
+}
+
+fn drain_request() -> EvaluateRequest {
+    EvaluateRequest {
+        snapshot: SimulationSnapshot {
+            signer_pubkey: SIGNER.to_owned(),
+            pre_sol_lamports: 1_000_000,
+            post_sol_lamports: 0,
+            ..SimulationSnapshot::default()
+        },
+        allowlist: Vec::new(),
+    }
+}
+
+fn multi_rule_request() -> EvaluateRequest {
+    let mut request = drain_request();
+
+    request
+        .snapshot
+        .instructions
+        .push(InstructionSummary {
+            program_id: TOKEN_PROGRAM.to_owned(),
+            instruction_name: "SetAuthority".to_owned(),
+            authority_type: Some(AuthorityType::MintTokens),
+            authority_target: Some(ATTACKER.to_owned()),
+            ..InstructionSummary::default()
+        });
+    request
+        .snapshot
+        .instructions
+        .push(InstructionSummary {
+            program_id: TOKEN_PROGRAM.to_owned(),
+            instruction_name: "ApproveChecked".to_owned(),
+            delegate_amount: Some(u64::MAX),
+            spender: Some(ATTACKER.to_owned()),
+            ..InstructionSummary::default()
+        });
+    request.snapshot.cpi_calls.push(CpiCall {
+        program_id: ATTACKER.to_owned(),
+    });
+    request
+        .snapshot
+        .closed_token_accounts
+        .push(ClosedAccount {
+            destination: ATTACKER.to_owned(),
+            rent_lamports: 2_039_280,
+        });
+    request
+        .snapshot
+        .closed_token_accounts
+        .push(ClosedAccount {
+            destination: ATTACKER.to_owned(),
+            rent_lamports: 2_039_280,
+        });
+
+    request
+}
+
+fn run_stdin(input: &[u8]) -> Output {
+    let mut child = Command::new(ENGINE_BIN)
+        .arg("--stdin")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn engine binary");
+
+    let mut stdin = child.stdin.take().expect("open engine stdin");
+    stdin.write_all(input).expect("write stdin payload");
+    drop(stdin);
+
+    child.wait_with_output().expect("wait for engine binary")
+}
+
+fn assert_clean_error_body(bytes: &[u8], expected_code: &str) {
+    let envelope: Value = serde_json::from_slice(bytes).expect("error output must be JSON");
+    assert_eq!(
+        envelope.pointer("/error/code").and_then(Value::as_str),
+        Some(expected_code)
+    );
+
+    let message = envelope
+        .pointer("/error/message")
+        .and_then(Value::as_str)
+        .expect("error.message must be a string");
+    assert!(!message.is_empty());
+
+    let text = String::from_utf8_lossy(bytes);
+    assert!(!text.contains("panicked"));
+    assert!(!text.contains("src/"));
+    assert!(!text.contains("src\\"));
+    assert!(!text.contains(".rs:"));
+}
+
+struct ChildGuard {
+    child: Child,
+}
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn spawn_server() -> (ChildGuard, String) {
+    let mut child = Command::new(ENGINE_BIN)
+        .args(["--serve", "127.0.0.1:0"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn engine HTTP server");
+
+    let stderr = child.stderr.take().expect("capture engine server stderr");
+    let mut reader = BufReader::new(stderr);
+    let mut readiness_line = String::new();
+    reader
+        .read_line(&mut readiness_line)
+        .expect("read engine server readiness line");
+
+    let prefix = "solguard-engine listening on http://";
+    let addr = readiness_line
+        .trim()
+        .strip_prefix(prefix)
+        .unwrap_or_else(|| panic!("unexpected readiness line: {readiness_line:?}"))
+        .to_owned();
+
+    (ChildGuard { child }, addr)
+}
+
+fn post_request(path: &str, body: &[u8]) -> Vec<u8> {
+    let head = format!(
+        "POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    let mut request = head.into_bytes();
+    request.extend_from_slice(body);
+    request
+}
+
+fn http_exchange(addr: &str, request: &[u8]) -> (u16, Vec<u8>) {
+    let mut stream = TcpStream::connect(addr).expect("connect to engine HTTP server");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .expect("set HTTP read timeout");
+    stream
+        .set_write_timeout(Some(Duration::from_secs(5)))
+        .expect("set HTTP write timeout");
+    stream.write_all(request).expect("write HTTP request");
+    stream.flush().expect("flush HTTP request");
+    let _ = stream.shutdown(Shutdown::Write);
+
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).expect("read HTTP response");
+    let split = response
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .expect("HTTP response must contain a header terminator");
+    let head = std::str::from_utf8(&response[..split]).expect("HTTP headers must be UTF-8");
+    let status = head
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|code| code.parse::<u16>().ok())
+        .expect("HTTP status line must contain a status code");
+    let body = response[(split + 4)..].to_vec();
+
+    (status, body)
+}
+
+#[test]
+fn clean_request_and_report_round_trip_through_json() {
+    let request = clean_request();
+    let direct_report = evaluate_request(&request);
+    assert_eq!(direct_report.score, 0);
+    assert_eq!(direct_report.severity, RiskSeverity::Safe);
+    assert!(direct_report.findings.is_empty());
+
+    let request_json = serde_json::to_string(&request).expect("serialize clean request");
+    assert!(request_json.contains("\"has_incoming_asset_swap\":false"));
+    assert!(request_json.contains("\"authority_type\":\"MintTokens\""));
+    assert!(request_json.contains("\"authority_type\":\"FreezeAccount\""));
+    assert!(request_json.contains("\"authority_type\":\"AccountOwner\""));
+
+    let decoded_request: EvaluateRequest =
+        serde_json::from_str(&request_json).expect("deserialize clean request");
+    assert_eq!(decoded_request, request);
+
+    let evaluated = evaluate_request(&decoded_request);
+    assert_eq!(evaluated, direct_report);
+
+    let report_json = serde_json::to_string(&evaluated).expect("serialize clean report");
+    let decoded_report: RiskReport =
+        serde_json::from_str(&report_json).expect("deserialize clean report");
+    assert_eq!(decoded_report, direct_report);
+    assert_eq!(decoded_report.severity, RiskSeverity::Safe);
+}
+
+#[test]
+fn multi_rule_request_and_report_round_trip_through_json() {
+    let request = multi_rule_request();
+    let direct_report = evaluate_request(&request);
+    assert_eq!(direct_report.score, 100);
+    assert_eq!(direct_report.severity, RiskSeverity::CriticalBlock);
+    assert_eq!(direct_report.findings.len(), 5);
+
+    let request_json = serde_json::to_string(&request).expect("serialize multi-rule request");
+    let decoded_request: EvaluateRequest =
+        serde_json::from_str(&request_json).expect("deserialize multi-rule request");
+    assert_eq!(decoded_request, request);
+
+    let evaluated = evaluate_request(&decoded_request);
+    assert_eq!(evaluated, direct_report);
+
+    let report_json = serde_json::to_string(&evaluated).expect("serialize multi-rule report");
+    assert!(report_json.contains("\"severity\":\"CriticalBlock\""));
+    let decoded_report: RiskReport =
+        serde_json::from_str(&report_json).expect("deserialize multi-rule report");
+    assert_eq!(decoded_report, direct_report);
+
+    let rule_ids: Vec<&str> = decoded_report
+        .findings
+        .iter()
+        .map(|finding| finding.rule_id.as_str())
+        .collect();
+    assert_eq!(
+        rule_ids,
+        [
+            "SET_AUTHORITY_UNAUTHORIZED",
+            "UNLIMITED_TOKEN_APPROVE",
+            "FULL_SOL_DRAIN",
+            "UNKNOWN_PROGRAM_CPI",
+            "CLOSE_ACCOUNT_SWEEP",
+        ]
+    );
+}
+
+#[test]
+fn stdin_evaluates_drain_payload_as_critical_block() {
+    let payload = serde_json::to_vec(&drain_request()).expect("serialize drain request");
+    let output = run_stdin(&payload);
+
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stderr.is_empty());
+
+    let report: RiskReport =
+        serde_json::from_slice(&output.stdout).expect("stdout must be a RiskReport");
+    assert_eq!(report.score, 70);
+    assert_eq!(report.severity, RiskSeverity::CriticalBlock);
+    assert_eq!(report.findings.len(), 1);
+    assert_eq!(report.findings[0].rule_id, "FULL_SOL_DRAIN");
+    assert_eq!(report.findings[0].score_impact, 70);
+}
+
+#[test]
+fn stdin_accepts_payload_at_exact_size_limit() {
+    let mut payload = serde_json::to_vec(&clean_request()).expect("serialize clean request");
+    assert!(payload.len() < MAX_INPUT_BYTES);
+    payload.resize(MAX_INPUT_BYTES, b' ');
+
+    let output = run_stdin(&payload);
+
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stderr.is_empty());
+    let report: RiskReport =
+        serde_json::from_slice(&output.stdout).expect("stdout must be a RiskReport");
+    assert_eq!(report.score, 0);
+    assert_eq!(report.severity, RiskSeverity::Safe);
+}
+
+#[test]
+fn stdin_rejects_malformed_json_with_structured_error() {
+    let output = run_stdin(b"{ this is not valid JSON");
+
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert_clean_error_body(&output.stderr, "invalid_json");
+}
+
+#[test]
+fn stdin_rejects_oversized_input_before_parsing() {
+    let oversized = vec![b' '; MAX_INPUT_BYTES + 1];
+    let output = run_stdin(&oversized);
+
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert_clean_error_body(&output.stderr, "payload_too_large");
+
+    let envelope: Value = serde_json::from_slice(&output.stderr).expect("error output must be JSON");
+    let message = envelope
+        .pointer("/error/message")
+        .and_then(Value::as_str)
+        .expect("error.message must be a string");
+    assert!(message.contains("1048576"));
+}
+
+#[test]
+fn health_flag_prints_json_health_payload() {
+    let output = Command::new(ENGINE_BIN)
+        .arg("--health")
+        .output()
+        .expect("run engine --health");
+
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+
+    let payload: Value = serde_json::from_slice(&output.stdout).expect("health output must be JSON");
+    assert_eq!(payload["service"], "solguard-engine");
+    assert_eq!(payload["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(payload["status"], "ok");
+}
+
+#[test]
+fn unknown_arguments_return_structured_error() {
+    let output = Command::new(ENGINE_BIN)
+        .arg("--unknown-flag")
+        .output()
+        .expect("run engine with unknown flag");
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert_clean_error_body(&output.stderr, "invalid_arguments");
+}
+
+#[test]
+fn http_server_exposes_health_and_evaluate_routes() {
+    let (_guard, addr) = spawn_server();
+
+    let (status, body) = http_exchange(
+        &addr,
+        b"GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    );
+    assert_eq!(status, 200);
+    let health: Value = serde_json::from_slice(&body).expect("health response must be JSON");
+    assert_eq!(health["service"], "solguard-engine");
+    assert_eq!(health["status"], "ok");
+
+    let payload = serde_json::to_vec(&drain_request()).expect("serialize drain request");
+    let (status, body) = http_exchange(&addr, &post_request("/evaluate", &payload));
+    assert_eq!(status, 200);
+    let report: RiskReport =
+        serde_json::from_slice(&body).expect("evaluate response must be a RiskReport");
+    assert_eq!(report.score, 70);
+    assert_eq!(report.severity, RiskSeverity::CriticalBlock);
+    assert_eq!(report.findings[0].rule_id, "FULL_SOL_DRAIN");
+
+    let (status, body) = http_exchange(
+        &addr,
+        b"GET /missing HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    );
+    assert_eq!(status, 404);
+    assert_clean_error_body(&body, "not_found");
+
+    let (status, body) = http_exchange(
+        &addr,
+        b"GET /evaluate HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    );
+    assert_eq!(status, 405);
+    assert_clean_error_body(&body, "method_not_allowed");
+}
+
+#[test]
+fn http_server_rejects_oversized_content_length_without_reading_body() {
+    let (_guard, addr) = spawn_server();
+    let declared_length = MAX_INPUT_BYTES + 1;
+    let request = format!(
+        "POST /evaluate HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {declared_length}\r\nConnection: close\r\n\r\n"
+    );
+
+    let (status, body) = http_exchange(&addr, request.as_bytes());
+
+    assert_eq!(status, 413);
+    assert_clean_error_body(&body, "payload_too_large");
+}
+
+#[test]
+fn http_server_rejects_malformed_json_with_structured_error() {
+    let (_guard, addr) = spawn_server();
+    let request = post_request("/evaluate", b"{\"snapshot\":");
+
+    let (status, body) = http_exchange(&addr, &request);
+
+    assert_eq!(status, 400);
+    assert_clean_error_body(&body, "invalid_json");
+}

@@ -143,8 +143,8 @@ fn evaluate_set_authority(
     }
 
     Some(RiskFinding {
-        rule_id: RULE_SET_AUTHORITY_UNAUTHORIZED,
-        title: "Unauthorized SetAuthority transfer",
+        rule_id: RULE_SET_AUTHORITY_UNAUTHORIZED.to_owned(),
+        title: "Unauthorized SetAuthority transfer".to_owned(),
         score_impact: SET_AUTHORITY_UNAUTHORIZED_IMPACT,
         reason: format!(
             "SetAuthority transfers authority to a non-signer address outside the allowlist: {}.",
@@ -197,8 +197,8 @@ fn evaluate_unlimited_approve(
     }
 
     Some(RiskFinding {
-        rule_id: RULE_UNLIMITED_TOKEN_APPROVE,
-        title: "Near-unlimited token approval",
+        rule_id: RULE_UNLIMITED_TOKEN_APPROVE.to_owned(),
+        title: "Near-unlimited token approval".to_owned(),
         score_impact: UNLIMITED_TOKEN_APPROVE_IMPACT,
         reason: format!(
             "Near-unlimited delegation (at least {UNLIMITED_APPROVAL_THRESHOLD}) to a non-signer spender outside the allowlist: {}.",
@@ -231,8 +231,8 @@ fn evaluate_full_sol_drain(snapshot: &SimulationSnapshot) -> Option<RiskFinding>
     }
 
     Some(RiskFinding {
-        rule_id: RULE_FULL_SOL_DRAIN,
-        title: "Severe SOL drain",
+        rule_id: RULE_FULL_SOL_DRAIN.to_owned(),
+        title: "Severe SOL drain".to_owned(),
         score_impact: FULL_SOL_DRAIN_IMPACT,
         reason: format!(
             "Post-simulation SOL fell by {drop} lamports from {pre} lamports (more than 90%) without an incoming asset swap."
@@ -259,8 +259,8 @@ fn evaluate_unknown_program_cpi(
     }
 
     Some(RiskFinding {
-        rule_id: RULE_UNKNOWN_PROGRAM_CPI,
-        title: "Unknown program CPI",
+        rule_id: RULE_UNKNOWN_PROGRAM_CPI.to_owned(),
+        title: "Unknown program CPI".to_owned(),
         score_impact: UNKNOWN_PROGRAM_CPI_IMPACT,
         reason: format!(
             "Nested CPI calls target program ID(s) outside the allowlist: {}.",
@@ -296,8 +296,8 @@ fn evaluate_close_account_sweep(snapshot: &SimulationSnapshot) -> Option<RiskFin
     }
 
     Some(RiskFinding {
-        rule_id: RULE_CLOSE_ACCOUNT_SWEEP,
-        title: "Closed-account rent sweep",
+        rule_id: RULE_CLOSE_ACCOUNT_SWEEP.to_owned(),
+        title: "Closed-account rent sweep".to_owned(),
         score_impact: CLOSE_ACCOUNT_SWEEP_IMPACT,
         reason: format!(
             "{closed_count} token accounts were closed; {non_signer_accounts} routed {non_signer_rent} rent lamports to non-signer destination(s) outside the signer: {}.",
