@@ -33,6 +33,8 @@ pub const TOKEN_PROGRAM_ID: &str = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
 pub const TOKEN_2022_PROGRAM_ID: &str = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
 /// System program ID.
 pub const SYSTEM_PROGRAM_ID: &str = "11111111111111111111111111111111";
+/// Compute Budget program ID.
+pub const COMPUTE_BUDGET_PROGRAM_ID: &str = "ComputeBudget111111111111111111111111111111";
 
 const SIGNATURE_BYTES: usize = 64;
 const PUBKEY_BYTES: usize = 32;
@@ -49,6 +51,9 @@ const TOKEN_TAG_TRANSFER_CHECKED: u8 = 12;
 const TOKEN_TAG_APPROVE_CHECKED: u8 = 13;
 
 const SYSTEM_TAG_TRANSFER: u32 = 2;
+
+/// Compute Budget `SetComputeUnitPrice` instruction tag.
+const COMPUTE_BUDGET_TAG_SET_COMPUTE_UNIT_PRICE: u8 = 1;
 
 /// Structured decoding failure with a stable machine-readable error code.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -549,6 +554,9 @@ fn decode_instruction(
     if program_id == SYSTEM_PROGRAM_ID {
         return decode_system_instruction(program_id, account_indices, data, account_keys);
     }
+    if program_id == COMPUTE_BUDGET_PROGRAM_ID {
+        return decode_compute_budget_instruction(program_id, data);
+    }
 
     Ok(DecodedInstruction::summary(InstructionSummary {
         program_id,
@@ -575,6 +583,34 @@ fn decode_system_instruction(
             program_id,
             instruction_name: "Transfer".to_owned(),
             destination: Some(destination),
+            ..InstructionSummary::default()
+        }));
+    }
+
+    Ok(DecodedInstruction::summary(InstructionSummary {
+        program_id,
+        instruction_name: "UnknownInstruction".to_owned(),
+        ..InstructionSummary::default()
+    }))
+}
+
+fn decode_compute_budget_instruction(
+    program_id: String,
+    data: &[u8],
+) -> Result<DecodedInstruction, DecodeError> {
+    let tag = data.first().copied().ok_or_else(|| {
+        DecodeError::new(
+            "invalid_instruction_data",
+            "Compute Budget instruction data is empty.",
+        )
+    })?;
+
+    if tag == COMPUTE_BUDGET_TAG_SET_COMPUTE_UNIT_PRICE {
+        let price = read_u64_le(data, 1, "SetComputeUnitPrice micro-lamports")?;
+        return Ok(DecodedInstruction::summary(InstructionSummary {
+            program_id,
+            instruction_name: "SetComputeUnitPrice".to_owned(),
+            compute_unit_price: Some(price),
             ..InstructionSummary::default()
         }));
     }

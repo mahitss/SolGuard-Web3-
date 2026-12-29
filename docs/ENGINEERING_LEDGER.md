@@ -23,7 +23,8 @@ This ledger records milestone decisions, status, and verification evidence under
 | SG-M006.1 | Free-Tier Render Blueprint & Vercel Deployment Runbook | Complete (merged into local `main` at `f995f4d`) |
 | SG-M006.2 | v0 Decoder & Shared Engine Token (`ENGINE_AUTH_TOKEN` / `X-Engine-Token`) | Complete (merged into local `main` at `e3802d8`) |
 | SG-M007.1 | Merge SG-M006.2 + Optional Solana RPC Simulation Adapter | Complete (merged into local `main` and pushed at `8ee39c8`) |
-| SG-M007.2 | Merge SG-M007.1 + Optional simulate_rpc Flag in SDK & Web Console | Complete (committed on `feat/sg-m007-2-rpc-toggle`, not merged, not pushed) |
+| SG-M007.2 | Merge SG-M007.1 + Optional simulate_rpc Flag in SDK & Web Console | Complete (merged into local `main` at `ee5c708`) |
+| SG-M008.1 | Merge SG-M007.2 + Token-2022 / Deep Threat Rules & RPC Inner-CPI Extraction | Complete (committed on `feat/sg-m008-1-deep-threat-engine`, not merged, not pushed) |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 
@@ -819,6 +820,69 @@ This ledger records milestone decisions, status, and verification evidence under
 - Gateway rate limiting remains in-memory per instance; no distributed rate limiting, metrics, tracing, or alerting.
 - Dodo Payments test-mode integration and hosted URL verification remain outstanding.
 - Branch is committed locally only; not merged to `main` and not pushed to `origin`.
+
+## SG-M008.1 — Merge SG-M007.2 + Token-2022 / Deep Threat Rules & RPC Inner-CPI Extraction
+
+**Status:** Complete (committed on `feat/sg-m008-1-deep-threat-engine`, not merged, not pushed)
+
+**Date:** 2026-12-29
+
+**Branch:** `feat/sg-m008-1-deep-threat-engine` created from `main` at `ee5c708`.
+
+**Scope:** `engine/src/rpc.rs`, `engine/src/rules.rs`, `engine/src/types.rs`, `engine/src/decoder.rs`, `engine/src/main.rs`, `engine/src/lib.rs`, `engine/tests/risk_engine.rs`, `engine/tests/json_api.rs`, and `docs/ENGINEERING_LEDGER.md`. No files under `gateway/`, `sdk/`, or `web/` were modified. No new external crates were added.
+
+**Delivered — RPC CPI / Log Extraction (`engine/src/rpc.rs`):**
+
+- Parses `result.value.logs` from `simulateTransaction` safely with bounded line count (`MAX_LOG_LINES = 100`) and per-line length cap (`MAX_LOG_LINE_LEN = 1000`).
+- Extracts invoked program IDs at invoke depth >= 2 (`MIN_CPI_INVOKE_DEPTH`) into `SimulationSnapshot.cpi_calls` via `RpcSimulationResult.cpi_calls`.
+- Depth-1 invokes (top-level transaction instructions) are ignored.
+- Malformed log lines are safely skipped; deduplication applied.
+- If `logs` is absent, empty, or not an array, simply returns zero extracted CPIs — never fails simulation.
+- Pre/post SOL lamport balance extraction intact.
+- Never logs `SOLANA_RPC_URL` or raw sensitive data.
+
+**Delivered — New Deterministic Threat Rules (`engine/src/rules.rs`, `engine/src/types.rs`):**
+
+Added 2 new rules, all using exact integer math:
+
+1. `RULE_MULTI_AUTHORITY_CHANGE` (`MULTI_AUTHORITY_CHANGE`, +40 impact): Triggers when >= `MULTI_AUTHORITY_CHANGE_THRESHOLD` (2) sensitive authority/approval changes are chained in one transaction (unverified `SetAuthority` transfers or near-unlimited `Approve`/`ApproveChecked` to unverified spenders). Deduplicates to one finding.
+
+2. `RULE_PRIORITY_FEE_SPIKE` (`PRIORITY_FEE_SPIKE`, +25 impact): Triggers when a Compute Budget `SetComputeUnitPrice` instruction exceeds `PRIORITY_FEE_SPIKE_THRESHOLD` (1,000,000 micro-lamports/CU). Deduplicates to one finding.
+
+ComputeBudget `SetComputeUnitPrice` decoding added to `engine/src/decoder.rs` with `compute_unit_price` field on `InstructionSummary`.
+
+Total score remains capped at 100 via `saturating_add` + `.min(100)`; every rule deduplicates to at most one finding per evaluation. All existing rule IDs, impacts, and scoring semantics preserved.
+
+**Delivered — Tests:**
+
+- `engine/tests/risk_engine.rs`: 14 new tests covering `MULTI_AUTHORITY_CHANGE` (trigger, verified-only safe, deduplication, capping) and `PRIORITY_FEE_SPIKE` (trigger, threshold boundary, deduplication, missing price field), plus updated multi-rule tests.
+- `engine/src/rpc.rs`: 8 new unit tests for `extract_cpi_from_logs` (top-level ignored, nested extracted, malformed skipped, deduplication, line cap, long-line truncation, empty logs).
+- `engine/tests/json_api.rs`: Updated `multi_rule_request_and_report_round_trip_through_json` to expect 6 findings including `MULTI_AUTHORITY_CHANGE`.
+
+**Verification evidence:**
+
+| Check | Working directory | Command | Result |
+| --- | --- | --- | --- |
+| Engine tests | `engine/` | `cargo test --locked --all-targets` | Pass — 101 tests (lib 16, decoder 29, json_api 15, risk_engine 37, rpc 4), 0 failed, exit 0 |
+| Engine check | `engine/` | `cargo check --locked --all-targets` | Pass — exit 0 |
+| Forbidden construct scan | repository root | PowerShell `Select-String` over `engine/src/*.rs` for `unsafe`, `.unwrap(`, `.expect(`, `panic!`, `unreachable!`, `todo!`, `unimplemented!` | Pass — no matches |
+
+**Security checks:**
+
+- Log parsing capped at 100 lines and 1000 chars per line to prevent memory exhaustion on hostile RPC responses.
+- `SOLANA_RPC_URL` never logged or included in error responses.
+- No new external crates.
+- Gateway, SDK, and web untouched.
+
+**Known limitations / remaining (for SG-M008.2):**
+
+- **Web Console Balance Diff & CPI Inspector UI:** No UI changes to display pre/post SOL balances or extracted CPIs from RPC simulation.
+- **Live Devnet E2E test:** No live Devnet/Mainnet RPC smoke test executed; all RPC tests use a local mock server.
+- **Address Lookup Table contents:** Versioned v0 messages parse structurally, but LUT account data is not loaded; instructions referencing lookup-table accounts return `unresolved_lookup_account`.
+- **Console UX polish:** No browser end-to-end automation or component test runner exists in `web/`.
+- Gateway rate limiting remains in-memory per instance; no distributed rate limiting, metrics, tracing, or alerting.
+- Dodo Payments test-mode integration and hosted URL verification remain outstanding.
+- Branch committed locally only; not merged to `main` and not pushed to `origin`.
 
 ## Update protocol
 

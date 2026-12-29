@@ -1,6 +1,8 @@
 use solguard_engine::{
     AuthorityType, CLOSE_ACCOUNT_SWEEP_IMPACT, ClosedAccount, CpiCall, FULL_SOL_DRAIN_IMPACT,
-    InstructionSummary, MAX_RISK_SCORE, RULE_CLOSE_ACCOUNT_SWEEP, RULE_FULL_SOL_DRAIN,
+    InstructionSummary, MAX_RISK_SCORE, MULTI_AUTHORITY_CHANGE_IMPACT,
+    PRIORITY_FEE_SPIKE_IMPACT, PRIORITY_FEE_SPIKE_THRESHOLD, RULE_CLOSE_ACCOUNT_SWEEP,
+    RULE_FULL_SOL_DRAIN, RULE_MULTI_AUTHORITY_CHANGE, RULE_PRIORITY_FEE_SPIKE,
     RULE_SET_AUTHORITY_UNAUTHORIZED, RULE_UNKNOWN_PROGRAM_CPI, RULE_UNLIMITED_TOKEN_APPROVE,
     RiskReport, RiskSeverity, SET_AUTHORITY_UNAUTHORIZED_IMPACT, SimulationSnapshot,
     UNKNOWN_PROGRAM_CPI_IMPACT, UNLIMITED_APPROVAL_THRESHOLD, UNLIMITED_TOKEN_APPROVE_IMPACT,
@@ -163,6 +165,260 @@ fn set_authority_to_signer_is_safe() {
 }
 
 #[test]
+fn multi_authority_change_triggers_on_two_unverified_changes() {
+    let mut snapshot = benign_snapshot();
+    snapshot
+        .instructions
+        .push(set_authority(AuthorityType::MintTokens, ATTACKER));
+    snapshot.instructions.push(approve("Approve", u64::MAX, OTHER_ATTACKER));
+
+    let report = evaluate_risk(&snapshot, ALLOWLIST);
+
+    assert_report(
+        &report,
+        100,
+        RiskSeverity::CriticalBlock,
+        &[
+            RULE_SET_AUTHORITY_UNAUTHORIZED,
+            RULE_UNLIMITED_TOKEN_APPROVE,
+            RULE_MULTI_AUTHORITY_CHANGE,
+        ],
+    );
+    assert_eq!(
+        report.findings[0].score_impact,
+        SET_AUTHORITY_UNAUTHORIZED_IMPACT
+    );
+    assert!(report.findings[0].reason.contains(ATTACKER));
+    assert!(report.findings[1].reason.contains(OTHER_ATTACKER));
+    assert!(report.findings[2].reason.contains(ATTACKER));
+    assert!(report.findings[2].reason.contains(OTHER_ATTACKER));
+}
+
+#[test]
+fn multi_authority_change_triggers_on_two_set_authority_changes() {
+    let mut snapshot = benign_snapshot();
+    snapshot
+        .instructions
+        .push(set_authority(AuthorityType::MintTokens, ATTACKER));
+    snapshot
+        .instructions
+        .push(set_authority(AuthorityType::FreezeAccount, OTHER_ATTACKER));
+
+    let report = evaluate_risk(&snapshot, ALLOWLIST);
+
+    assert_report(
+        &report,
+        100,
+        RiskSeverity::CriticalBlock,
+        &[
+            RULE_SET_AUTHORITY_UNAUTHORIZED,
+            RULE_MULTI_AUTHORITY_CHANGE,
+        ],
+    );
+    assert!(report.findings[0].reason.contains(ATTACKER));
+    assert!(report.findings[0].reason.contains(OTHER_ATTACKER));
+    assert!(report.findings[1].reason.contains(ATTACKER));
+    assert!(report.findings[1].reason.contains(OTHER_ATTACKER));
+}
+
+#[test]
+fn single_sensitive_authority_change_does_not_trigger_multi_authority() {
+    let mut snapshot = benign_snapshot();
+    snapshot
+        .instructions
+        .push(set_authority(AuthorityType::MintTokens, ATTACKER));
+
+    let report = evaluate_risk(&snapshot, ALLOWLIST);
+
+    assert!(
+        !report.findings.iter().any(|f| f.rule_id == RULE_MULTI_AUTHORITY_CHANGE),
+        "MULTI_AUTHORITY_CHANGE should not fire with only one sensitive change"
+    );
+    assert_report(
+        &report,
+        80,
+        RiskSeverity::CriticalBlock,
+        &[RULE_SET_AUTHORITY_UNAUTHORIZED],
+    );
+}
+
+#[test]
+fn multi_authority_change_all_verified_is_safe() {
+    let mut snapshot = benign_snapshot();
+    snapshot
+        .instructions
+        .push(set_authority(AuthorityType::MintTokens, VERIFIED));
+    snapshot.instructions.push(approve("Approve", u64::MAX, VERIFIED));
+
+    let report = evaluate_risk(&snapshot, ALLOWLIST);
+
+    assert_report(&report, 0, RiskSeverity::Safe, &[]);
+}
+
+#[test]
+fn multi_authority_change_deduplicates_to_one_finding() {
+    let mut snapshot = benign_snapshot();
+    snapshot
+        .instructions
+        .push(set_authority(AuthorityType::MintTokens, ATTACKER));
+    snapshot
+        .instructions
+        .push(set_authority(AuthorityType::MintTokens, ATTACKER));
+    snapshot
+        .instructions
+        .push(set_authority(AuthorityType::MintTokens, OTHER_ATTACKER));
+
+    let report = evaluate_risk(&snapshot, ALLOWLIST);
+
+    assert_report(
+        &report,
+        100,
+        RiskSeverity::CriticalBlock,
+        &[RULE_SET_AUTHORITY_UNAUTHORIZED, RULE_MULTI_AUTHORITY_CHANGE],
+    );
+    assert_eq!(report.findings.len(), 2);
+    assert_eq!(report.findings[0].score_impact, SET_AUTHORITY_UNAUTHORIZED_IMPACT);
+    assert_eq!(report.findings[1].score_impact, MULTI_AUTHORITY_CHANGE_IMPACT);
+}
+
+#[test]
+fn priority_fee_spike_triggers_above_threshold() {
+    let mut snapshot = benign_snapshot();
+    snapshot.instructions.push(InstructionSummary {
+        program_id: "ComputeBudget111111111111111111111111111111".to_owned(),
+        instruction_name: "SetComputeUnitPrice".to_owned(),
+        compute_unit_price: Some(PRIORITY_FEE_SPIKE_THRESHOLD),
+        ..InstructionSummary::default()
+    });
+
+    let report = evaluate_risk(&snapshot, ALLOWLIST);
+
+    assert_report(
+        &report,
+        25,
+        RiskSeverity::Caution,
+        &[RULE_PRIORITY_FEE_SPIKE],
+    );
+    assert_eq!(report.findings[0].score_impact, PRIORITY_FEE_SPIKE_IMPACT);
+    assert!(report.findings[0].reason.contains(&PRIORITY_FEE_SPIKE_THRESHOLD.to_string()));
+}
+
+#[test]
+fn priority_fee_spike_at_threshold_minus_one_is_safe() {
+    let mut snapshot = benign_snapshot();
+    snapshot.instructions.push(InstructionSummary {
+        program_id: "ComputeBudget111111111111111111111111111111".to_owned(),
+        instruction_name: "SetComputeUnitPrice".to_owned(),
+        compute_unit_price: Some(PRIORITY_FEE_SPIKE_THRESHOLD - 1),
+        ..InstructionSummary::default()
+    });
+
+    let report = evaluate_risk(&snapshot, ALLOWLIST);
+
+    assert_report(&report, 0, RiskSeverity::Safe, &[]);
+}
+
+#[test]
+fn priority_fee_spike_deduplicates_multiple_instructions() {
+    let mut snapshot = benign_snapshot();
+    for _ in 0..3 {
+        snapshot.instructions.push(InstructionSummary {
+            program_id: "ComputeBudget111111111111111111111111111111".to_owned(),
+            instruction_name: "SetComputeUnitPrice".to_owned(),
+            compute_unit_price: Some(PRIORITY_FEE_SPIKE_THRESHOLD),
+            ..InstructionSummary::default()
+        });
+    }
+
+    let report = evaluate_risk(&snapshot, ALLOWLIST);
+
+    assert_report(
+        &report,
+        25,
+        RiskSeverity::Caution,
+        &[RULE_PRIORITY_FEE_SPIKE],
+    );
+    assert_eq!(report.findings.len(), 1);
+}
+
+#[test]
+fn priority_fee_spike_without_price_field_is_skipped() {
+    let mut snapshot = benign_snapshot();
+    snapshot.instructions.push(InstructionSummary {
+        program_id: "ComputeBudget111111111111111111111111111111".to_owned(),
+        instruction_name: "SetComputeUnitPrice".to_owned(),
+        compute_unit_price: None,
+        ..InstructionSummary::default()
+    });
+
+    let report = evaluate_risk(&snapshot, ALLOWLIST);
+
+    assert_report(&report, 0, RiskSeverity::Safe, &[]);
+}
+
+#[test]
+fn all_seven_rules_combine_and_cap_score_at_100() {
+    let mut snapshot = SimulationSnapshot {
+        pre_sol_lamports: 1_000_000,
+        post_sol_lamports: 0,
+        ..benign_snapshot()
+    };
+    snapshot
+        .instructions
+        .push(set_authority(AuthorityType::MintTokens, ATTACKER));
+    snapshot.instructions.push(approve("Approve", u64::MAX, OTHER_ATTACKER));
+    snapshot.cpi_calls.push(CpiCall {
+        program_id: ATTACKER.to_owned(),
+    });
+    snapshot
+        .closed_token_accounts
+        .push(closed_account(ATTACKER, 2_039_280));
+    snapshot
+        .closed_token_accounts
+        .push(closed_account(OTHER_ATTACKER, 2_039_280));
+    snapshot.instructions.push(InstructionSummary {
+        program_id: "ComputeBudget111111111111111111111111111111".to_owned(),
+        instruction_name: "SetComputeUnitPrice".to_owned(),
+        compute_unit_price: Some(PRIORITY_FEE_SPIKE_THRESHOLD),
+        ..InstructionSummary::default()
+    });
+
+    let report = evaluate_risk(&snapshot, ALLOWLIST);
+
+    let uncapped: u32 = [
+        SET_AUTHORITY_UNAUTHORIZED_IMPACT,
+        UNLIMITED_TOKEN_APPROVE_IMPACT,
+        FULL_SOL_DRAIN_IMPACT,
+        UNKNOWN_PROGRAM_CPI_IMPACT,
+        CLOSE_ACCOUNT_SWEEP_IMPACT,
+        MULTI_AUTHORITY_CHANGE_IMPACT,
+        PRIORITY_FEE_SPIKE_IMPACT,
+    ]
+    .iter()
+    .map(|&i| u32::from(i))
+    .sum();
+    let expected_capped = u8::try_from(uncapped.min(u32::from(MAX_RISK_SCORE)))
+        .expect("score fits in u8");
+
+    assert_report(
+        &report,
+        expected_capped,
+        RiskSeverity::CriticalBlock,
+        &[
+            RULE_SET_AUTHORITY_UNAUTHORIZED,
+            RULE_UNLIMITED_TOKEN_APPROVE,
+            RULE_FULL_SOL_DRAIN,
+            RULE_UNKNOWN_PROGRAM_CPI,
+            RULE_CLOSE_ACCOUNT_SWEEP,
+            RULE_MULTI_AUTHORITY_CHANGE,
+            RULE_PRIORITY_FEE_SPIKE,
+        ],
+    );
+    assert_eq!(report.score, MAX_RISK_SCORE);
+    assert_eq!(report.findings.len(), 7);
+}
+
+#[test]
 fn repeated_set_authority_targets_are_scored_once() {
     let mut snapshot = benign_snapshot();
     snapshot
@@ -179,12 +435,14 @@ fn repeated_set_authority_targets_are_scored_once() {
 
     assert_report(
         &report,
-        80,
+        100,
         RiskSeverity::CriticalBlock,
-        &[RULE_SET_AUTHORITY_UNAUTHORIZED],
+        &[RULE_SET_AUTHORITY_UNAUTHORIZED, RULE_MULTI_AUTHORITY_CHANGE],
     );
     assert!(report.findings[0].reason.contains(ATTACKER));
     assert!(report.findings[0].reason.contains(OTHER_ATTACKER));
+    assert!(report.findings[1].reason.contains(ATTACKER));
+    assert!(report.findings[1].reason.contains(OTHER_ATTACKER));
 }
 
 #[test]
@@ -276,12 +534,14 @@ fn repeated_unlimited_approvals_are_scored_once() {
 
     assert_report(
         &report,
-        65,
+        100,
         RiskSeverity::CriticalBlock,
-        &[RULE_UNLIMITED_TOKEN_APPROVE],
+        &[RULE_UNLIMITED_TOKEN_APPROVE, RULE_MULTI_AUTHORITY_CHANGE],
     );
     assert!(report.findings[0].reason.contains(ATTACKER));
     assert!(report.findings[0].reason.contains(OTHER_ATTACKER));
+    assert!(report.findings[1].reason.contains(ATTACKER));
+    assert!(report.findings[1].reason.contains(OTHER_ATTACKER));
 }
 
 #[test]
@@ -552,9 +812,10 @@ fn all_five_rules_combine_and_cap_score_at_100() {
             RULE_FULL_SOL_DRAIN,
             RULE_UNKNOWN_PROGRAM_CPI,
             RULE_CLOSE_ACCOUNT_SWEEP,
+            RULE_MULTI_AUTHORITY_CHANGE,
         ],
     );
-    assert_eq!(report.findings.len(), 5);
+    assert_eq!(report.findings.len(), 6);
     assert_eq!(report.score, MAX_RISK_SCORE);
 }
 
@@ -574,7 +835,11 @@ fn capping_occurs_before_severity_mapping() {
         &report,
         100,
         RiskSeverity::CriticalBlock,
-        &[RULE_SET_AUTHORITY_UNAUTHORIZED, RULE_UNLIMITED_TOKEN_APPROVE],
+        &[
+            RULE_SET_AUTHORITY_UNAUTHORIZED,
+            RULE_UNLIMITED_TOKEN_APPROVE,
+            RULE_MULTI_AUTHORITY_CHANGE,
+        ],
     );
 }
 

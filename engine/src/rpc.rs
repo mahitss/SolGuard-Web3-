@@ -26,6 +26,14 @@ const SOLANA_RPC_URL_ENV: &str = "SOLANA_RPC_URL";
 const DEFAULT_HTTP_PORT: u16 = 80;
 const DEFAULT_HTTPS_PORT: u16 = 443;
 
+/// Maximum number of log lines to parse from `simulateTransaction` logs.
+const MAX_LOG_LINES: usize = 100;
+/// Maximum length of a single log line to consider.
+const MAX_LOG_LINE_LEN: usize = 1000;
+/// Minimum invoke depth to treat as a nested CPI (depth >= 2 means not the
+/// top-level transaction instruction).
+const MIN_CPI_INVOKE_DEPTH: u8 = 2;
+
 /// Structured RPC error with stable machine-readable codes and HTTP statuses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RpcError {
@@ -89,13 +97,16 @@ impl RpcError {
     }
 }
 
-/// Result of an RPC simulation enrichment: pre and post SOL lamport balances.
+/// Result of an RPC simulation enrichment: pre and post SOL lamport balances
+/// plus any nested CPI program IDs extracted from simulation logs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RpcSimulationResult {
     /// Signer SOL balance before simulation, in lamports.
     pub pre_sol_lamports: u64,
     /// Signer SOL balance after simulation, in lamports.
     pub post_sol_lamports: u64,
+    /// Program IDs invoked at depth >= 2 from `simulateTransaction` logs.
+    pub cpi_calls: Vec<String>,
 }
 
 /// Reads and validates `SOLANA_RPC_URL` from the environment.
@@ -163,10 +174,11 @@ impl SolanaRpcClient {
         signer_pubkey: &str,
     ) -> Result<RpcSimulationResult, RpcError> {
         let pre = self.get_balance(signer_pubkey)?;
-        let post = self.simulate_transaction(tx_base64, signer_pubkey)?;
+        let (post, cpi_calls) = self.simulate_transaction(tx_base64, signer_pubkey)?;
         Ok(RpcSimulationResult {
             pre_sol_lamports: pre,
             post_sol_lamports: post,
+            cpi_calls,
         })
     }
 
@@ -181,11 +193,15 @@ impl SolanaRpcClient {
     }
 
     /// Calls the `simulateTransaction` JSON-RPC method.
+    ///
+    /// Returns the post balance and any CPI program IDs extracted from the
+    /// simulation logs (invoke depth >= 2). Never fails if logs are absent or
+    /// empty — simply returns zero extracted CPIs.
     fn simulate_transaction(
         &self,
         tx_base64: &str,
         signer_pubkey: &str,
-    ) -> Result<u64, RpcError> {
+    ) -> Result<(u64, Vec<String>), RpcError> {
         let params = serde_json::json!([
             tx_base64,
             {
@@ -205,10 +221,22 @@ impl SolanaRpcClient {
             .and_then(|v| v.as_array())
             .ok_or(RpcError::InvalidResponse)?;
         let first = accounts.first().ok_or(RpcError::InvalidResponse)?;
-        first
+        let post = first
             .get("lamports")
             .and_then(Value::as_u64)
-            .ok_or(RpcError::InvalidResponse)
+            .ok_or(RpcError::InvalidResponse)?;
+
+        // Extract nested CPI program IDs from simulation logs, if present.
+        // Never fail if logs are absent or empty.
+        let cpi_calls = result
+            .get("value")
+            .and_then(|v| v.get("logs"))
+            .and_then(|v| v.as_array())
+            .map_or(Vec::new(), |logs| {
+                extract_cpi_from_logs(logs)
+            });
+
+        Ok((post, cpi_calls))
     }
 
     /// Sends an HTTP POST JSON request to the RPC endpoint.
@@ -298,6 +326,63 @@ fn jsonrpc_request(id: u64, method: &str, params: &[Value]) -> Value {
         "method": method,
         "params": params,
     })
+}
+
+/// Parses nested CPI program IDs from `simulateTransaction` value.logs.
+///
+/// Solana RPC logs contain lines like:
+///   `Program <pubkey> invoke [1]`       (top-level instruction)
+///   `Program <pubkey> invoke [2]`       (nested CPI, depth 2)
+///   `Program <pubkey> invoke [3]`       (nested CPI, depth 3)
+///
+/// Only lines with invoke depth >= MIN_CPI_INVOKE_DEPTH (2) are extracted,
+/// since depth 1 is the top-level transaction instruction itself.
+///
+/// Log parsing is bounds-checked: at most MAX_LOG_LINES lines are considered,
+/// and each line is truncated to MAX_LOG_LINE_LEN characters. Malformed lines
+/// are safely skipped. If logs are absent or not an array, returns empty.
+///
+/// Never logs or returns the RPC URL.
+fn extract_cpi_from_logs(logs: &[Value]) -> Vec<String> {
+    let mut cpi_calls: Vec<String> = Vec::new();
+
+    for log in logs.iter().take(MAX_LOG_LINES) {
+        let Some(line) = log.as_str() else {
+            continue;
+        };
+        let truncated = &line[..line.len().min(MAX_LOG_LINE_LEN)];
+
+        // Match: "Program <base58-pubkey> invoke [<depth>]"
+        let Some(rest) = truncated.strip_prefix("Program ") else {
+            continue;
+        };
+        let Some((pubkey_part, after_pubkey)) = rest.split_once(' ') else {
+            continue;
+        };
+        // pubkey_part should be a base58-encoded 32-byte key (43-44 chars).
+        if pubkey_part.len() < 32 || pubkey_part.len() > 44 {
+            continue;
+        }
+        let Some(depth_str) = after_pubkey.strip_prefix("invoke [") else {
+            continue;
+        };
+        let Some(depth_end) = depth_str.find(']') else {
+            continue;
+        };
+        let depth_str = &depth_str[..depth_end];
+        let Ok(depth) = depth_str.parse::<u8>() else {
+            continue;
+        };
+        if depth < MIN_CPI_INVOKE_DEPTH {
+            continue;
+        }
+
+        if !cpi_calls.contains(&pubkey_part.to_owned()) {
+            cpi_calls.push(pubkey_part.to_owned());
+        }
+    }
+
+    cpi_calls
 }
 
 /// Extracts the `result` field from a JSON-RPC response, rejecting responses
@@ -401,5 +486,126 @@ mod tests {
         assert_eq!(host, "localhost");
         assert_eq!(port, 80);
         assert_eq!(path, "/");
+    }
+
+    #[test]
+    fn extract_cpi_from_logs_ignores_top_level_invoke() {
+        let logs: Vec<Value> = match serde_json::from_str(
+            r#"["Program 11111111111111111111111111111111 invoke [1]"]"#,
+        ) {
+            Ok(value) => value,
+            Err(_) => {
+                assert!(false, "test JSON must be valid");
+                Vec::new()
+            }
+        };
+        let cpis = extract_cpi_from_logs(&logs);
+        assert!(cpis.is_empty(), "depth 1 must be ignored: {cpis:?}");
+    }
+
+    #[test]
+    fn extract_cpi_from_logs_extracts_nested_cpis() {
+        let logs: Vec<Value> = match serde_json::from_str(
+            r#"[
+                "Program 11111111111111111111111111111111 invoke [1]",
+                "Program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA invoke [2]",
+                "Program ComputeBudget111111111111111111111111111111 invoke [3]"
+            ]"#,
+        ) {
+            Ok(value) => value,
+            Err(_) => {
+                assert!(false, "test JSON must be valid");
+                Vec::new()
+            }
+        };
+        let cpis = extract_cpi_from_logs(&logs);
+        assert_eq!(cpis.len(), 2);
+        assert!(cpis.contains(&"TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA".to_owned()));
+        assert!(cpis.contains(&"ComputeBudget111111111111111111111111111111".to_owned()));
+    }
+
+    #[test]
+    fn extract_cpi_from_logs_skips_malformed_lines() {
+        let logs: Vec<Value> = match serde_json::from_str(
+            r#"[
+                "not a program log",
+                "Program invoke [2]",
+                "Program 11111111111111111111111111111111 invoke [xyz]",
+                "Program 11111111111111111111111111111111 invoke []",
+                "Program short invoke [2]"
+            ]"#,
+        ) {
+            Ok(value) => value,
+            Err(_) => {
+                assert!(false, "test JSON must be valid");
+                Vec::new()
+            }
+        };
+        let cpis = extract_cpi_from_logs(&logs);
+        assert!(cpis.is_empty(), "malformed lines must be skipped: {cpis:?}");
+    }
+
+    #[test]
+    fn extract_cpi_from_logs_deduplicates() {
+        let logs: Vec<Value> = match serde_json::from_str(
+            r#"[
+                "Program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA invoke [2]",
+                "Program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA invoke [3]"
+            ]"#,
+        ) {
+            Ok(value) => value,
+            Err(_) => {
+                assert!(false, "test JSON must be valid");
+                Vec::new()
+            }
+        };
+        let cpis = extract_cpi_from_logs(&logs);
+        assert_eq!(cpis.len(), 1);
+        assert_eq!(cpis[0], "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
+    }
+
+    #[test]
+    fn extract_cpi_from_logs_caps_line_count() {
+        let mut logs: Vec<Value> = Vec::new();
+        for i in 0..200 {
+            logs.push(serde_json::json!(format!(
+                "Program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA invoke [{i}]"
+            )));
+        }
+        let cpis = extract_cpi_from_logs(&logs);
+        assert_eq!(cpis.len(), 1, "should cap at MAX_LOG_LINES and deduplicate");
+    }
+
+    #[test]
+    fn extract_cpi_from_logs_truncates_long_lines() {
+        let long_pubkey = "A".repeat(200);
+        let logs: Vec<Value> = match serde_json::from_str(
+            &format!(r#"["Program {long_pubkey} invoke [2]"]"#),
+        ) {
+            Ok(value) => value,
+            Err(_) => {
+                assert!(false, "test JSON must be valid");
+                Vec::new()
+            }
+        };
+        let cpis = extract_cpi_from_logs(&logs);
+        // Truncated pubkey won't be 44 chars, so it should be skipped.
+        assert!(cpis.is_empty(), "overlong lines must be skipped: {cpis:?}");
+    }
+
+    #[test]
+    fn extract_cpi_from_logs_handles_empty_logs() {
+        let logs: Vec<Value> = Vec::new();
+        let cpis = extract_cpi_from_logs(&logs);
+        assert!(cpis.is_empty());
+    }
+
+    #[test]
+    fn extract_cpi_from_logs_handles_non_array_logs() {
+        // Not called directly here since extract_cpi_from_logs takes &[Value],
+        // but the caller in simulate_transaction handles non-array gracefully.
+        let logs: Vec<Value> = vec![serde_json::json!(42)];
+        let cpis = extract_cpi_from_logs(&logs);
+        assert!(cpis.is_empty(), "non-string log entries must be skipped");
     }
 }

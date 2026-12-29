@@ -49,6 +49,9 @@ pub struct InstructionSummary {
     pub spender: Option<String>,
     /// Destination referenced by an instruction, when decoded.
     pub destination: Option<String>,
+    /// Compute unit price in micro-lamports, decoded from ComputeBudget
+    /// `SetComputeUnitPrice` instructions.
+    pub compute_unit_price: Option<u64>,
 }
 
 /// A nested cross-program invocation observed during simulation.

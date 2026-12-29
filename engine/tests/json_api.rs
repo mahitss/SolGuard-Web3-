@@ -297,7 +297,7 @@ fn multi_rule_request_and_report_round_trip_through_json() {
     let direct_report = evaluate_request(&request);
     assert_eq!(direct_report.score, 100);
     assert_eq!(direct_report.severity, RiskSeverity::CriticalBlock);
-    assert_eq!(direct_report.findings.len(), 5);
+    assert_eq!(direct_report.findings.len(), 6);
 
     let request_json = serde_json::to_string(&request).expect("serialize multi-rule request");
     let decoded_request: EvaluateRequest =
@@ -326,6 +326,7 @@ fn multi_rule_request_and_report_round_trip_through_json() {
             "FULL_SOL_DRAIN",
             "UNKNOWN_PROGRAM_CPI",
             "CLOSE_ACCOUNT_SWEEP",
+            "MULTI_AUTHORITY_CHANGE",
         ]
     );
 }

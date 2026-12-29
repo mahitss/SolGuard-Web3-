@@ -25,8 +25,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use solguard_engine::{
-    DecodeError, EvaluateRequest, RpcError, decode_base64_transaction, evaluate_risk, health,
-    rpc_url_from_env, rpc::DEFAULT_RPC_TIMEOUT,
+    CpiCall, DecodeError, EvaluateRequest, RpcError, decode_base64_transaction, evaluate_risk,
+    health, rpc_url_from_env, rpc::DEFAULT_RPC_TIMEOUT,
 };
 
 /// Hard cap applied before any JSON parsing (1 MiB).
@@ -380,6 +380,11 @@ fn decode_evaluate_request_bytes(input: &[u8]) -> Result<Vec<u8>, EvaluationErro
             .map_err(EvaluationError::RpcError)?;
         snapshot.pre_sol_lamports = result.pre_sol_lamports;
         snapshot.post_sol_lamports = result.post_sol_lamports;
+        for program_id in &result.cpi_calls {
+            snapshot.cpi_calls.push(CpiCall {
+                program_id: program_id.clone(),
+            });
+        }
     }
 
     let allowlist: Vec<&str> = request.allowlist.iter().map(String::as_str).collect();

@@ -43,6 +43,26 @@ pub const RULE_CLOSE_ACCOUNT_SWEEP: &str = "CLOSE_ACCOUNT_SWEEP";
 /// Score impact for [`RULE_CLOSE_ACCOUNT_SWEEP`].
 pub const CLOSE_ACCOUNT_SWEEP_IMPACT: u8 = 40;
 
+/// Rule ID for multiple sensitive authority/approval changes chained in one
+/// transaction.
+pub const RULE_MULTI_AUTHORITY_CHANGE: &str = "MULTI_AUTHORITY_CHANGE";
+/// Score impact for [`RULE_MULTI_AUTHORITY_CHANGE`].
+pub const MULTI_AUTHORITY_CHANGE_IMPACT: u8 = 40;
+
+/// Rule ID for an abnormally high Compute Budget `SetComputeUnitPrice`.
+pub const RULE_PRIORITY_FEE_SPIKE: &str = "PRIORITY_FEE_SPIKE";
+/// Score impact for [`RULE_PRIORITY_FEE_SPIKE`].
+pub const PRIORITY_FEE_SPIKE_IMPACT: u8 = 25;
+
+/// Compute unit price (micro-lamports per CU) at or above which the
+/// `PRIORITY_FEE_SPIKE` rule triggers. A normal priority fee is typically
+/// under 100_000 micro-lamports per CU; this threshold flags clear outliers.
+pub const PRIORITY_FEE_SPIKE_THRESHOLD: u64 = 1_000_000;
+
+/// Minimum number of sensitive authority/approval changes in one transaction
+/// that triggers `MULTI_AUTHORITY_CHANGE`.
+pub const MULTI_AUTHORITY_CHANGE_THRESHOLD: usize = 2;
+
 /// Approval amounts at or above this threshold are treated as effectively
 /// unlimited (`u64::MAX / 2`, inclusive).
 pub const UNLIMITED_APPROVAL_THRESHOLD: u64 = u64::MAX / 2;
@@ -61,12 +81,14 @@ pub const UNLIMITED_APPROVAL_THRESHOLD: u64 = u64::MAX / 2;
 /// 3. [`RULE_FULL_SOL_DRAIN`] (`+70`)
 /// 4. [`RULE_UNKNOWN_PROGRAM_CPI`] (`+35`)
 /// 5. [`RULE_CLOSE_ACCOUNT_SWEEP`] (`+40`)
+/// 6. [`RULE_MULTI_AUTHORITY_CHANGE`] (`+40`)
+/// 7. [`RULE_PRIORITY_FEE_SPIKE`] (`+25`)
 ///
 /// Each rule is scored at most once per call. A finding's `reason` aggregates
 /// every distinct piece of evidence matched by that rule.
 #[must_use]
 pub fn evaluate_risk(snapshot: &SimulationSnapshot, allowlist: &[&str]) -> RiskReport {
-    let mut findings = Vec::with_capacity(5);
+    let mut findings = Vec::with_capacity(7);
 
     if let Some(finding) = evaluate_set_authority(snapshot, allowlist) {
         findings.push(finding);
@@ -81,6 +103,12 @@ pub fn evaluate_risk(snapshot: &SimulationSnapshot, allowlist: &[&str]) -> RiskR
         findings.push(finding);
     }
     if let Some(finding) = evaluate_close_account_sweep(snapshot) {
+        findings.push(finding);
+    }
+    if let Some(finding) = evaluate_multi_authority_change(snapshot, allowlist) {
+        findings.push(finding);
+    }
+    if let Some(finding) = evaluate_priority_fee_spike(snapshot) {
         findings.push(finding);
     }
 
@@ -302,6 +330,119 @@ fn evaluate_close_account_sweep(snapshot: &SimulationSnapshot) -> Option<RiskFin
         reason: format!(
             "{closed_count} token accounts were closed; {non_signer_accounts} routed {non_signer_rent} rent lamports to non-signer destination(s) outside the signer: {}.",
             non_signer_destinations.join(", ")
+        ),
+    })
+}
+
+/// Flags transactions that chain multiple sensitive authority or approval
+/// changes in a single transaction. Counts `SetAuthority` instructions
+/// targeting non-verified addresses and near-unlimited `Approve`/`ApproveChecked`
+/// instructions targeting non-verified spenders. When the combined count meets
+/// or exceeds [`MULTI_AUTHORITY_CHANGE_THRESHOLD`], the rule fires once.
+fn evaluate_multi_authority_change(
+    snapshot: &SimulationSnapshot,
+    allowlist: &[&str],
+) -> Option<RiskFinding> {
+    let mut sensitive_count: usize = 0;
+    let mut evidence = Vec::new();
+
+    for instruction in &snapshot.instructions {
+        // Count unverified SetAuthority transfers.
+        if instruction.instruction_name == "SetAuthority" {
+            let Some(target) = instruction.authority_target.as_deref() else {
+                continue;
+            };
+            if is_verified(target, &snapshot.signer_pubkey, allowlist) {
+                continue;
+            }
+            sensitive_count += 1;
+            push_unique(
+                &mut evidence,
+                format!("SetAuthority -> {target}"),
+            );
+            continue;
+        }
+
+        // Count near-unlimited Approve/ApproveChecked to unverified spenders.
+        if matches!(
+            instruction.instruction_name.as_str(),
+            "Approve" | "ApproveChecked"
+        ) {
+            let Some(amount) = instruction.delegate_amount else {
+                continue;
+            };
+            if amount < UNLIMITED_APPROVAL_THRESHOLD {
+                continue;
+            }
+            let Some(spender) = instruction.spender.as_deref() else {
+                continue;
+            };
+            if is_verified(spender, &snapshot.signer_pubkey, allowlist) {
+                continue;
+            }
+            sensitive_count += 1;
+            push_unique(
+                &mut evidence,
+                format!(
+                    "{} approved {} to {}",
+                    instruction.instruction_name, amount, spender
+                ),
+            );
+        }
+    }
+
+    if sensitive_count < MULTI_AUTHORITY_CHANGE_THRESHOLD {
+        return None;
+    }
+
+    Some(RiskFinding {
+        rule_id: RULE_MULTI_AUTHORITY_CHANGE.to_owned(),
+        title: "Multiple authority changes chained".to_owned(),
+        score_impact: MULTI_AUTHORITY_CHANGE_IMPACT,
+        reason: format!(
+            "{sensitive_count} sensitive authority/approval change(s) chained in one transaction: {}.",
+            evidence.join("; ")
+        ),
+    })
+}
+
+/// Flags abnormally high Compute Budget `SetComputeUnitPrice` instructions.
+/// Uses exact integer comparison against [`PRIORITY_FEE_SPIKE_THRESHOLD`].
+fn evaluate_priority_fee_spike(snapshot: &SimulationSnapshot) -> Option<RiskFinding> {
+    let mut spiked_prices = Vec::new();
+
+    for instruction in &snapshot.instructions {
+        if instruction.instruction_name != "SetComputeUnitPrice" {
+            continue;
+        }
+        let Some(price) = instruction.compute_unit_price else {
+            continue;
+        };
+        if price < PRIORITY_FEE_SPIKE_THRESHOLD {
+            continue;
+        }
+        spiked_prices.push(price);
+    }
+
+    if spiked_prices.is_empty() {
+        return None;
+    }
+
+    let mut max_price: u64 = 0;
+    for price in &spiked_prices {
+        if *price > max_price {
+            max_price = *price;
+        }
+    }
+
+    Some(RiskFinding {
+        rule_id: RULE_PRIORITY_FEE_SPIKE.to_owned(),
+        title: "Priority fee spike".to_owned(),
+        score_impact: PRIORITY_FEE_SPIKE_IMPACT,
+        reason: format!(
+            "Compute Budget SetComputeUnitPrice of {max_price} micro-lamports/CU exceeds the {} threshold ({} instruction(s)).",
+            PRIORITY_FEE_SPIKE_THRESHOLD,
+            spiked_prices.len()
         ),
     })
 }
