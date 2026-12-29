@@ -1,15 +1,20 @@
 //! Core simulation and risk-scoring engine for SolGuard.
 //!
 //! SG-M002.2 adds the JSON request/response contract over the deterministic
-//! risk-evaluation model and five threat rules from SG-M002.1. Raw Solana
-//! transaction decoding, simulation, and RPC integration remain deferred to
-//! later milestones.
+//! risk-evaluation model and five threat rules from SG-M002.1. SG-M004.1 adds a
+//! bounds-checked decoder for legacy Solana wire transactions. Versioned
+//! transactions, runtime simulation, and RPC integration remain deferred.
 
 use serde::Serialize;
 
+pub mod decoder;
 pub mod rules;
 pub mod types;
 
+pub use decoder::{
+    DecodeError, MAX_BASE64_INPUT_LEN, MAX_TRANSACTION_BYTES, decode_base64_transaction,
+    decode_transaction_bytes, encode_pubkey,
+};
 pub use rules::{
     CLOSE_ACCOUNT_SWEEP_IMPACT, FULL_SOL_DRAIN_IMPACT, MAX_RISK_SCORE, RULE_CLOSE_ACCOUNT_SWEEP,
     RULE_FULL_SOL_DRAIN, RULE_SET_AUTHORITY_UNAUTHORIZED, RULE_UNKNOWN_PROGRAM_CPI,

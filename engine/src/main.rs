@@ -5,7 +5,8 @@
 //!   `RiskReport` to stdout, and exit.
 //! * `--health`: write a JSON health payload to stdout and exit.
 //! * `--serve [ADDR]`: run a local, zero-framework HTTP server. `ADDR` defaults
-//!   to `127.0.0.1:8080`. `GET /health` and `POST /evaluate` are supported.
+//!   to `127.0.0.1:8080`. `GET /health`, `POST /evaluate`, and
+//!   `POST /decode-evaluate` are supported.
 //! * `--help` / `-h`: print usage.
 //!
 //! Running the binary with no arguments is equivalent to `--serve` with the
@@ -17,8 +18,10 @@ use std::process::ExitCode;
 use std::thread;
 use std::time::Duration;
 
-use serde::Serialize;
-use solguard_engine::{EvaluateRequest, evaluate_risk, health};
+use serde::{Deserialize, Serialize};
+use solguard_engine::{
+    DecodeError, EvaluateRequest, decode_base64_transaction, evaluate_risk, health,
+};
 
 /// Hard cap applied before any JSON parsing (1 MiB).
 const MAX_INPUT_BYTES: usize = 1024 * 1024;
@@ -37,23 +40,26 @@ enum CliAction {
     Help,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 enum EvaluationError {
     PayloadTooLarge,
     InvalidJson,
+    InvalidDecodeJson,
+    Decode(DecodeError),
     EncodeFailed,
 }
 
 impl EvaluationError {
-    const fn code(self) -> &'static str {
+    fn code(&self) -> &'static str {
         match self {
             Self::PayloadTooLarge => "payload_too_large",
-            Self::InvalidJson => "invalid_json",
+            Self::InvalidJson | Self::InvalidDecodeJson => "invalid_json",
+            Self::Decode(error) => error.code(),
             Self::EncodeFailed => "internal_error",
         }
     }
 
-    fn message(self) -> String {
+    fn message(&self) -> String {
         match self {
             Self::PayloadTooLarge => {
                 format!("Input exceeds the {MAX_INPUT_BYTES}-byte limit.")
@@ -61,9 +67,19 @@ impl EvaluationError {
             Self::InvalidJson => {
                 "Request body is not valid JSON for EvaluateRequest.".to_owned()
             }
+            Self::InvalidDecodeJson => {
+                "Request body is not valid JSON for DecodeEvaluateRequest.".to_owned()
+            }
+            Self::Decode(error) => error.message().to_owned(),
             Self::EncodeFailed => "Failed to encode risk report.".to_owned(),
         }
     }
+}
+
+#[derive(Debug, Deserialize)]
+struct DecodeEvaluateRequest {
+    tx_base64: String,
+    allowlist: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -160,7 +176,7 @@ fn main() -> ExitCode {
 }
 
 fn usage() -> &'static str {
-    "Usage:\n  solguard-engine --stdin\n  solguard-engine --health\n  solguard-engine --serve [ADDR]\n  solguard-engine --help\n\nModes:\n  --stdin         Read EvaluateRequest JSON from stdin and write RiskReport JSON to stdout\n  --health        Print the JSON health payload\n  --serve [ADDR]  Run local HTTP server (default 127.0.0.1:8080) with GET /health and POST /evaluate\n  --help, -h      Show this help\n\nNo arguments starts --serve with the default loopback address."
+    "Usage:\n  solguard-engine --stdin\n  solguard-engine --health\n  solguard-engine --serve [ADDR]\n  solguard-engine --help\n\nModes:\n  --stdin         Read EvaluateRequest JSON from stdin and write RiskReport JSON to stdout\n  --health        Print the JSON health payload\n  --serve [ADDR]  Run local HTTP server (default 127.0.0.1:8080) with GET /health, POST /evaluate, and POST /decode-evaluate\n  --help, -h      Show this help\n\nNo arguments starts --serve with the default loopback address."
 }
 
 fn parse_args(args: &[String]) -> Result<CliAction, String> {
@@ -314,10 +330,29 @@ fn evaluate_request_bytes(input: &[u8]) -> Result<Vec<u8>, EvaluationError> {
     serde_json::to_vec(&report).map_err(|_| EvaluationError::EncodeFailed)
 }
 
+/// Enforces the 1 MiB cap before parsing and decodes a JSON
+/// `DecodeEvaluateRequest` into JSON `RiskReport` bytes.
+fn decode_evaluate_request_bytes(input: &[u8]) -> Result<Vec<u8>, EvaluationError> {
+    if input.len() > MAX_INPUT_BYTES {
+        return Err(EvaluationError::PayloadTooLarge);
+    }
+
+    let request: DecodeEvaluateRequest =
+        serde_json::from_slice(input).map_err(|_| EvaluationError::InvalidDecodeJson)?;
+    let snapshot =
+        decode_base64_transaction(&request.tx_base64).map_err(EvaluationError::Decode)?;
+    let allowlist: Vec<&str> = request.allowlist.iter().map(String::as_str).collect();
+    let report = evaluate_risk(&snapshot, &allowlist);
+
+    serde_json::to_vec(&report).map_err(|_| EvaluationError::EncodeFailed)
+}
+
 fn evaluation_error_response(error: EvaluationError) -> HttpResponse {
-    let status = match error {
+    let status = match &error {
         EvaluationError::PayloadTooLarge => 413,
-        EvaluationError::InvalidJson => 400,
+        EvaluationError::InvalidJson
+        | EvaluationError::InvalidDecodeJson
+        | EvaluationError::Decode(_) => 400,
         EvaluationError::EncodeFailed => 500,
     };
 
@@ -367,17 +402,32 @@ fn route_request<R: BufRead>(head: &RequestHead, reader: &mut R) -> HttpResponse
                 return HttpResponse::method_not_allowed("POST");
             }
 
-            handle_evaluate(head.content_length, reader)
+            handle_evaluation(head.content_length, reader, evaluate_request_bytes)
+        }
+        "/decode-evaluate" => {
+            if head.method != "POST" {
+                return HttpResponse::method_not_allowed("POST");
+            }
+
+            handle_evaluation(
+                head.content_length,
+                reader,
+                decode_evaluate_request_bytes,
+            )
         }
         _ => HttpResponse::error(
             404,
             "not_found",
-            "Route not found. Use GET /health or POST /evaluate.",
+            "Route not found. Use GET /health, POST /evaluate, or POST /decode-evaluate.",
         ),
     }
 }
 
-fn handle_evaluate<R: BufRead>(content_length: Option<u64>, reader: &mut R) -> HttpResponse {
+fn handle_evaluation<R: BufRead>(
+    content_length: Option<u64>,
+    reader: &mut R,
+    evaluator: fn(&[u8]) -> Result<Vec<u8>, EvaluationError>,
+) -> HttpResponse {
     let Some(length) = content_length else {
         return HttpResponse::error(
             411,
@@ -403,7 +453,7 @@ fn handle_evaluate<R: BufRead>(content_length: Option<u64>, reader: &mut R) -> H
         );
     }
 
-    match evaluate_request_bytes(&body) {
+    match evaluator(&body) {
         Ok(body) => HttpResponse::json(200, body),
         Err(error) => evaluation_error_response(error),
     }

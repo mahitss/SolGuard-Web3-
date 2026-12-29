@@ -15,7 +15,8 @@ This ledger records milestone decisions, status, and verification evidence under
 | SG-M002.1 | Rust Risk-Scoring Engine Core | Complete (merged to `main`) |
 | SG-M002.2 | Engine JSON API & Local Evaluation Server | Complete (merged to `main`) |
 | SG-M003.1 | Go API Gateway Core & Engine Client | Complete (merged to `main`) |
-| SG-M003.2 | TypeScript SDK & Next.js Console Integration | Complete |
+| SG-M003.2 | TypeScript SDK & Next.js Console Integration | Complete (merged to `main`) |
+| SG-M004.1 | Merge SG-M003.2, CI SDK Tests & Base64 Transaction Decoder | Complete |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 
@@ -247,11 +248,11 @@ This ledger records milestone decisions, status, and verification evidence under
 
 ## SG-M003.2 — TypeScript SDK & Next.js Console Integration
 
-**Status:** Complete
+**Status:** Complete (merged to `main`)
 
 **Date:** 2026-12-29
 
-**Branch:** `feat/sg-m003-2-sdk-web-console` (created from `main` at `69625a1ed62e6621db4dcdfd5a53a43bd8a95b33`; not merged into `main` and not pushed, per gated milestone instruction)
+**Branch:** `feat/sg-m003-2-sdk-web-console` (created from `main` at `69625a1ed62e6621db4dcdfd5a53a43bd8a95b33`; commit `59a6310aa666a74ed5f6bdb5b8a7c70c06cfa6b4`; approved and fast-forward merged into `main` on 2026-12-29 as the SG-M004.1 prerequisite; not pushed)
 
 **Prerequisite merge:** `feat/sg-m003-1-gateway-core` was fast-forward merged into `main` (`main` moved from `4abb3c2051632f8409da308805515ce2e0d4e469` to `69625a1ed62e6621db4dcdfd5a53a43bd8a95b33`) before creating this feature branch.
 
@@ -320,7 +321,77 @@ This ledger records milestone decisions, status, and verification evidence under
 - The browser requires the gateway to allow the console origin via `ALLOWED_ORIGIN`; the console cannot bypass CORS and intentionally reports an offline/network error until configured.
 - SDK unit tests are run locally via `pnpm --filter @solguard/sdk test`; the scope of this milestone excluded `.github/workflows/ci.yml` changes, so CI still runs SDK typecheck only. The web console has no component test runner (typecheck, production build, and live browser smoke checks were used).
 - Gateway and engine remain local/trusted-deployment components without auth, persistence, or shared rate-limit state; browser health polling runs every 15 seconds per tab.
-- SG-M003.2 remains unmerged on `feat/sg-m003-2-sdk-web-console` and was not pushed to `origin` per milestone instruction.
+- SG-M003.2 was approved and fast-forward merged into `main` at `59a6310aa666a74ed5f6bdb5b8a7c70c06cfa6b4` before SG-M004.1 began; it has not been pushed to `origin`.
+
+## SG-M004.1 — Merge SG-M003.2, CI SDK Tests & Base64 Transaction Decoder
+
+**Status:** Complete
+
+**Date:** 2026-12-29
+
+**Branch:** `feat/sg-m004-1-tx-decoder` (created from `main` at `59a6310aa666a74ed5f6bdb5b8a7c70c06cfa6b4`; not merged into `main` and not pushed, per gated milestone instruction)
+
+**Prerequisite merge:** `feat/sg-m003-2-sdk-web-console` was fast-forward merged into `main` (`main` moved from `69625a1ed62e6621db4dcdfd5a53a43bd8a95b33` to `59a6310aa666a74ed5f6bdb5b8a7c70c06cfa6b4`) before creating this feature branch.
+
+**Scope:** `.github/workflows/ci.yml` SDK test sync, `engine/` (`Cargo.toml`, `Cargo.lock`, `src/decoder.rs`, `src/lib.rs`, `src/main.rs`, `tests/decoder.rs`, `tests/json_api.rs`), and this ledger. `gateway/`, `sdk/`, and `web/` were not modified.
+
+**CI sync:** The SDK job now runs `pnpm --filter @solguard/sdk test` after `pnpm --filter @solguard/sdk typecheck`, so the 13 Node built-in SDK unit tests execute in hosted CI alongside typecheck. The engine job already used `cargo test --locked --all-targets` and remains compatible because `engine/Cargo.lock` is updated in this milestone.
+
+**Delivered — Base64 transaction decoder (`engine/src/decoder.rs`):**
+
+- Added lightweight `base64 = "0.22"` dependency (`base64 v0.22.1` locked); no `solana-sdk`, `solana-program`, or `litesvm` dependencies were added.
+- Public API: `decode_base64_transaction(tx_base64: &str) -> Result<SimulationSnapshot, DecodeError>`, `decode_transaction_bytes(&[u8])`, `encode_pubkey(&[u8; 32]) -> String`, `DecodeError` (with `code()` and `message()`), and re-exports from `engine/src/lib.rs`.
+- Supported wire format: standard legacy Solana transaction = compact-u16 signature count, 64-byte signatures, 3-byte message header (`num_required_signatures`, `num_readonly_signed_accounts`, `num_readonly_unsigned_accounts`), compact-u16 account keys (32 bytes each), 32-byte recent blockhash, and compact-u16 compiled instructions (`program_id_index: u8`, compact-u16 account indices, compact-u16 data bytes).
+- Versioned messages: if the first message byte after the signatures has its high bit set, decoding returns `unsupported_version` reporting the version number (for example v0) rather than guessing at the layout.
+- Header validation: rejects zero signatures, signature count different from `num_required_signatures`, zero account keys, account key count below required signatures, readonly signed/unsigned counts that exceed their account classes, and trailing bytes after the instruction list.
+- SPL Token and Token-2022 decoding (by program ID): `Transfer` (tag 3), `Approve` (tag 4; `delegate_amount` + `spender` from account index 1), `SetAuthority` (tag 6; authority type 0/1/2 mapped to `MintTokens`/`FreezeAccount`/`AccountOwner`, COption new authority pubkey mapped to `authority_target`), `CloseAccount` (tag 9; destination from account index 1, emitted both as an instruction summary and a `ClosedAccount` entry), `TransferChecked` (tag 12; destination from account index 2), and `ApproveChecked` (tag 13; `delegate_amount` + `spender` from account index 2). `Approve`/`ApproveChecked` read little-endian `u64` amounts; `TransferChecked`/`ApproveChecked` validate the trailing decimals byte.
+- System program `Transfer` (tag 2) is decoded as an instruction summary with its destination. Other programs or unknown SPL Token tags are preserved as `UnknownInstruction` / `UnknownTokenInstruction(n)` summaries without inventing decoded fields.
+- Signer identity: the first account key (fee payer) is base58-encoded into `signer_pubkey`; all account-derived and program-derived strings use the same deterministic base58 encoder.
+- Runtime state absent from wire bytes is deterministic and explicit: `pre_sol_lamports = 0`, `post_sol_lamports = 0`, `has_incoming_asset_swap = false`, `cpi_calls = []`, and `ClosedAccount.rent_lamports = 0`. No balances, CPIs, or rent values are fabricated from wire data.
+- Structured error codes: `input_too_large`, `invalid_base64`, `transaction_truncated`, `unsupported_version`, `invalid_header`, `invalid_compact_u16`, `invalid_program_index`, `invalid_account_index`, `invalid_instruction_data`, and `trailing_bytes`. All errors carry a non-empty human-readable message and implement `Display` and `std::error::Error`.
+
+**Delivered — Evaluator endpoint (`engine/src/main.rs`):**
+
+- Added `POST /decode-evaluate` accepting `{ "tx_base64": "...", "allowlist": [...] }` (`allowlist` is required, matching the `EvaluateRequest` contract shape). It enforces the existing 1 MiB request-body cap before JSON parsing, decodes the base64 transaction into a `SimulationSnapshot`, evaluates it with the existing deterministic rules, and returns the exact `RiskReport` JSON.
+- Error behavior: malformed/missing-field JSON returns `400 invalid_json`; decoder failures return `400` with the decoder's stable code and message in the existing `{ "error": { "code", "message" } }` envelope; oversized bodies return `413 payload_too_large`; wrong methods return `405 method_not_allowed`; missing `Content-Length` returns `411 length_required`.
+- Existing `POST /evaluate`, `GET /health`, `--stdin`, `--health`, and CLI argument handling are unchanged. The unknown-route help message and usage text now mention `/decode-evaluate`.
+
+**Security controls:**
+
+- No `unsafe`, `unwrap()`, `expect()`, `panic!`, `unreachable!`, `todo!`, or `unimplemented!` in `engine/src/` (verified by source scan; tests live in `engine/tests/` and may use test assertions/panics).
+- All reads go through a bounds-checked `Cursor` using `slice::get`, `checked_add`, and fallible `try_from`; no unchecked slicing or indexing of untrusted data.
+- Compact-u16 parsing reads at most three bytes, rejects continuation/high bits beyond 16 bits on the third byte (`invalid_compact_u16`), and maps premature EOF to truncation errors.
+- Signature count and account key count are multiplied with `checked_mul`, and byte ranges are verified against remaining input before any allocation or iteration; account and instruction loops are bounded by the counts encoded in the payload and their byte ranges.
+- Every compiled instruction's program index, all account indices, and all instruction data lengths are validated in bounds before decoding; SPL Token data reads check exact minimum lengths and COption tags.
+- Base64 input length is capped at `MAX_BASE64_INPUT_LEN` (`((1 MiB + 2) / 3) * 4 = 1,398,104` characters) before decoding; decoded bytes are capped again at `MAX_TRANSACTION_BYTES = 1 MiB`; HTTP request JSON is capped at 1 MiB before parsing.
+- Wire signatures are bounds-checked and skipped, not cryptographically verified; signature verification remains deferred (see limitations).
+
+**Tests:**
+
+- `engine/tests/decoder.rs` (20 tests): known base58 vectors, empty-instruction legacy tx → `Safe` 0, benign SPL `Transfer` → `Safe` 0, SPL `SetAuthority` to attacker → `SET_AUTHORITY_UNAUTHORIZED +80` / `CriticalBlock` (plus allowlisted target → `Safe`), SPL `Approve` at `u64::MAX` → `UNLIMITED_TOKEN_APPROVE +65` / `CriticalBlock`, SPL `ApproveChecked` at threshold → `65`, two `CloseAccount` instructions to a third party → `CLOSE_ACCOUNT_SWEEP +40` / `Caution`, plus adversarial cases for invalid/empty base64, truncated header/body, compact-u16 overflow (signature count and message count), unsupported versioned prefixes (`0x80`/`0x81`), out-of-bounds account/program indices, missing instruction accounts, truncated SPL data, trailing bytes, signature-count mismatch, and oversized base64 input.
+- `engine/tests/json_api.rs` (2 new tests, 13 total): valid `POST /decode-evaluate` returns `Safe` 0 report; invalid base64 returns `400 invalid_base64`, `GET /decode-evaluate` returns `405 method_not_allowed`, and declared body over 1 MiB returns `413 payload_too_large`.
+
+**Verification evidence:**
+
+| Check | Working directory | Command | Result |
+| --- | --- | --- | --- |
+| Engine tests | `engine/` | `cargo test --locked --all-targets` | Pass — 62 tests passed (2 lib + 20 decoder + 13 json_api + 27 risk_engine), 0 failed |
+| Engine check | `engine/` | `cargo check --locked --all-targets` | Pass — exit 0, finished dev profile |
+| Forbidden construct scan | repository root | PowerShell `Select-String` over `engine/src/*.rs` for `unsafe`, `.unwrap(`, `.expect(`, `panic!`, `unreachable!`, `todo!`, `unimplemented!` | Pass — no matches |
+| Formatting check | `engine/` | `cargo fmt --all -- --check` | Not available locally — `cargo-fmt.exe`/`rustfmt` component is not installed in the local MSVC toolchain; code was formatted manually to standard Rust style |
+| Lockfile sync | `engine/` | `cargo test --locked --all-targets` | Pass — `Cargo.lock` includes `base64 v0.22.1` and locked builds succeed |
+| Scope check | repository root | `git diff --name-only main...HEAD` | Only `.github/workflows/ci.yml`, `engine/`, and this ledger changed |
+| Git cleanliness | repository root | `git status` | Clean after milestone commit |
+
+**Known limitations / deferred to SG-M004.2:**
+
+- No versioned (v0) transaction messages or Address Lookup Tables; such payloads are rejected with `unsupported_version`.
+- No RPC simulation, `litesvm`, account-state loading, or live balance/CPI extraction yet. Raw wire decoding sets SOL balances to 0, leaves CPIs empty, and sets closed-account rent to 0, so `FULL_SOL_DRAIN` and `UNKNOWN_PROGRAM_CPI` findings cannot be inferred from a raw transaction alone; synthetic `EvaluateRequest` snapshots can still trigger all rules.
+- No gateway/SDK/web wiring for `POST /decode-evaluate`: the Go gateway still forwards `POST /v1/simulate` to the engine's `POST /evaluate`, and the SDK/console still submit pre-decoded `EvaluateRequest` JSON. Wiring `tx_base64` through gateway/SDK/web is deferred to SG-M004.2.
+- SPL Token decoding covers the listed top-level discriminators (3, 4, 6, 9, 12, 13); other SPL Token/Token-2022 tags and extensions are represented as unknown summaries without decoded fields. No Anchor IDL or account-data decoding.
+- Signatures are parsed and bounds-checked only; cryptographic signature verification and account-key ownership validation require runtime/RPC data and remain deferred.
+- The formatter check could not be run locally because `rustfmt` is not installed for the local toolchain; CI does not currently run a rustfmt check.
+- SG-M004.1 remains unmerged on `feat/sg-m004-1-tx-decoder` and was not pushed to `origin` per milestone instruction.
 
 ## Update protocol
 

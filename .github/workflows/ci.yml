@@ -70,6 +70,9 @@ jobs:
       - name: Typecheck SDK
         run: pnpm --filter @solguard/sdk typecheck
 
+      - name: Test SDK
+        run: pnpm --filter @solguard/sdk test
+
   web:
     name: Web (Next.js)
     runs-on: ubuntu-latest

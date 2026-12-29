@@ -3,6 +3,8 @@ use std::net::{Shutdown, TcpStream};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::Duration;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use serde_json::Value;
 use solguard_engine::{
     AuthorityType, ClosedAccount, CpiCall, EvaluateRequest, InstructionSummary, RiskReport,
@@ -467,4 +469,63 @@ fn http_server_rejects_malformed_json_with_structured_error() {
 
     assert_eq!(status, 400);
     assert_clean_error_body(&body, "invalid_json");
+}
+
+fn legacy_empty_transaction_base64() -> String {
+    let mut bytes = vec![1u8];
+    bytes.extend_from_slice(&[0u8; 64]);
+    bytes.extend_from_slice(&[1, 0, 0]);
+    bytes.push(1);
+    bytes.extend_from_slice(&[0u8; 32]);
+    bytes.extend_from_slice(&[0u8; 32]);
+    bytes.push(0);
+    STANDARD.encode(bytes)
+}
+
+#[test]
+fn http_server_decodes_base64_transaction_for_evaluation() {
+    let (_guard, addr) = spawn_server();
+    let request_body = serde_json::json!({
+        "tx_base64": legacy_empty_transaction_base64(),
+        "allowlist": [],
+    });
+    let payload = serde_json::to_vec(&request_body).expect("serialize decode-evaluate request");
+
+    let (status, body) = http_exchange(&addr, &post_request("/decode-evaluate", &payload));
+
+    assert_eq!(status, 200);
+    let report: RiskReport =
+        serde_json::from_slice(&body).expect("decode-evaluate response must be a RiskReport");
+    assert_eq!(report.score, 0);
+    assert_eq!(report.severity, RiskSeverity::Safe);
+    assert!(report.findings.is_empty());
+}
+
+#[test]
+fn http_server_decode_evaluate_rejects_bad_requests_with_structured_errors() {
+    let (_guard, addr) = spawn_server();
+
+    let payload = serde_json::to_vec(&serde_json::json!({
+        "tx_base64": "not valid base64 %%%",
+        "allowlist": [],
+    }))
+    .expect("serialize invalid decode-evaluate request");
+    let (status, body) = http_exchange(&addr, &post_request("/decode-evaluate", &payload));
+    assert_eq!(status, 400);
+    assert_clean_error_body(&body, "invalid_base64");
+
+    let (status, body) = http_exchange(
+        &addr,
+        b"GET /decode-evaluate HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    );
+    assert_eq!(status, 405);
+    assert_clean_error_body(&body, "method_not_allowed");
+
+    let declared_length = MAX_INPUT_BYTES + 1;
+    let request = format!(
+        "POST /decode-evaluate HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {declared_length}\r\nConnection: close\r\n\r\n"
+    );
+    let (status, body) = http_exchange(&addr, request.as_bytes());
+    assert_eq!(status, 413);
+    assert_clean_error_body(&body, "payload_too_large");
 }
