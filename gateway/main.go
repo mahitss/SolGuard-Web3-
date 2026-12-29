@@ -87,6 +87,7 @@ func (g *gateway) routes() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", g.handleHealth)
 	mux.HandleFunc("/v1/simulate", g.handleSimulate)
+	mux.HandleFunc("/v1/decode-evaluate", g.handleDecodeEvaluate)
 	mux.HandleFunc("/", g.handleNotFound)
 	return mux
 }
@@ -120,7 +121,33 @@ func (g *gateway) handleHealth(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+type engineRoute struct {
+	path        string
+	bodyMessage string
+	call        func(context.Context, []byte) (engine.Result, error)
+}
+
 func (g *gateway) handleSimulate(w http.ResponseWriter, r *http.Request) {
+	g.handleEngineRoute(w, r, engineRoute{
+		path:        "/v1/simulate",
+		bodyMessage: "Request body must contain an EvaluateRequest JSON object.",
+		call: func(ctx context.Context, body []byte) (engine.Result, error) {
+			return g.engine.Evaluate(ctx, body)
+		},
+	})
+}
+
+func (g *gateway) handleDecodeEvaluate(w http.ResponseWriter, r *http.Request) {
+	g.handleEngineRoute(w, r, engineRoute{
+		path:        "/v1/decode-evaluate",
+		bodyMessage: "Request body must contain a DecodeEvaluateRequest JSON object.",
+		call: func(ctx context.Context, body []byte) (engine.Result, error) {
+			return g.engine.DecodeEvaluate(ctx, body)
+		},
+	})
+}
+
+func (g *gateway) handleEngineRoute(w http.ResponseWriter, r *http.Request, route engineRoute) {
 	corsAllowed := g.applyCORS(w, r)
 
 	if r.Method == http.MethodOptions && corsAllowed {
@@ -133,7 +160,7 @@ func (g *gateway) handleSimulate(w http.ResponseWriter, r *http.Request) {
 
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
-		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "Only POST is supported for /v1/simulate.")
+		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "Only POST is supported for "+route.path+".")
 		return
 	}
 
@@ -153,7 +180,7 @@ func (g *gateway) handleSimulate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Body == nil {
-		writeError(w, http.StatusBadRequest, "invalid_json", "Request body must contain an EvaluateRequest JSON object.")
+		writeError(w, http.StatusBadRequest, "invalid_json", route.bodyMessage)
 		return
 	}
 
@@ -183,7 +210,7 @@ func (g *gateway) handleSimulate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := g.engine.Evaluate(r.Context(), body)
+	result, err := route.call(r.Context(), body)
 	if err != nil {
 		writeEngineError(w, err)
 		return

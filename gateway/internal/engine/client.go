@@ -117,10 +117,25 @@ func newHTTPClient(timeout time.Duration) *http.Client {
 // engine are returned as Result values so callers can forward structured
 // errors. Transport, timeout, oversize, and non-JSON responses become errors.
 func (c *Client) Evaluate(ctx context.Context, payload []byte) (Result, error) {
+	return c.postJSON(ctx, "/evaluate", payload)
+}
+
+// DecodeEvaluate sends a DecodeEvaluateRequest JSON payload to
+// POST /decode-evaluate and returns the engine's status code and JSON body.
+// It shares the same response cap, timeout, and error mapping as Evaluate.
+func (c *Client) DecodeEvaluate(ctx context.Context, payload []byte) (Result, error) {
+	return c.postJSON(ctx, "/decode-evaluate", payload)
+}
+
+// postJSON sends payload as a JSON POST to path and validates the bounded
+// response. Non-2xx JSON responses from the engine are returned as Result
+// values so callers can forward structured errors. Transport, timeout,
+// oversize, and non-JSON responses become errors.
+func (c *Client) postJSON(ctx context.Context, path string, payload []byte) (Result, error) {
 	request, err := http.NewRequestWithContext(
 		ctx,
 		http.MethodPost,
-		c.baseURL+"/evaluate",
+		c.baseURL+path,
 		bytes.NewReader(payload),
 	)
 	if err != nil {

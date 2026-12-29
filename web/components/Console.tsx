@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import type { RiskReport } from "@solguard/sdk";
+import type { RiskReport, SolGuardClient } from "@solguard/sdk";
 import {
   getGatewayClient,
   toConsoleApiError,
@@ -12,12 +12,18 @@ import {
   SAMPLE_PRESETS,
   type SamplePreset,
 } from "../lib/samples";
-import { validateRequestJson } from "../lib/validate";
-import { Playground } from "./Playground";
+import {
+  validateDecodeRequest,
+  validateRequestJson,
+} from "../lib/validate";
+import { Playground, type PlaygroundMode } from "./Playground";
 import { RiskReportPanel } from "./RiskReportPanel";
 
 export function Console() {
+  const [mode, setMode] = useState<PlaygroundMode>("snapshot");
   const [requestText, setRequestText] = useState(DEFAULT_PRESET.payload);
+  const [txBase64, setTxBase64] = useState("");
+  const [allowlistText, setAllowlistText] = useState("");
   const [loading, setLoading] = useState(false);
   const [report, setReport] = useState<RiskReport | null>(null);
   const [requestError, setRequestError] = useState<ConsoleApiError | null>(
@@ -30,6 +36,11 @@ export function Console() {
     [requestText],
   );
 
+  const decodeValidation = useMemo(
+    () => validateDecodeRequest(txBase64, allowlistText),
+    [txBase64, allowlistText],
+  );
+
   const activePreset = useMemo<SamplePreset | null>(() => {
     const match = SAMPLE_PRESETS.find(
       (preset) => preset.payload === requestText,
@@ -37,11 +48,23 @@ export function Console() {
     return match ?? null;
   }, [requestText]);
 
-  function handleSelectPreset(preset: SamplePreset) {
-    setRequestText(preset.payload);
+  function clearResult() {
     setReport(null);
     setRequestError(null);
     setLastRunAt(null);
+  }
+
+  function handleModeChange(nextMode: PlaygroundMode) {
+    if (nextMode === mode) {
+      return;
+    }
+    setMode(nextMode);
+    clearResult();
+  }
+
+  function handleSelectPreset(preset: SamplePreset) {
+    setRequestText(preset.payload);
+    clearResult();
   }
 
   function handleFormat() {
@@ -52,15 +75,27 @@ export function Console() {
   }
 
   async function handleSubmit() {
-    const payload = validation.value;
-    if (loading || payload === null) {
+    if (loading) {
       return;
     }
 
+    let submit: (client: SolGuardClient) => Promise<RiskReport>;
+    if (mode === "raw-tx") {
+      const payload = decodeValidation.value;
+      if (payload === null) {
+        return;
+      }
+      submit = (client) => client.decodeEvaluate(payload);
+    } else {
+      const payload = validation.value;
+      if (payload === null) {
+        return;
+      }
+      submit = (client) => client.simulate(payload);
+    }
+
     setLoading(true);
-    setReport(null);
-    setRequestError(null);
-    setLastRunAt(null);
+    clearResult();
 
     const { client, configError } = getGatewayClient();
     if (!client) {
@@ -76,7 +111,7 @@ export function Console() {
     }
 
     try {
-      const nextReport = await client.simulate(payload);
+      const nextReport = await submit(client);
       setReport(nextReport);
       setLastRunAt(new Date().toLocaleTimeString());
     } catch (error) {
@@ -99,8 +134,8 @@ export function Console() {
         <p className="text-sm leading-6 text-slate-400 sm:text-base">
           Compose an{" "}
           <code className="font-mono text-slate-300">EvaluateRequest</code>,
-          send it through the Go gateway to the Rust risk engine, and inspect
-          the deterministic{" "}
+          or paste a base64-encoded legacy Solana transaction, send it through
+          the Go gateway to the Rust risk engine, and inspect the deterministic{" "}
           <code className="font-mono text-slate-300">RiskReport</code>. Results
           come only from the live gateway — nothing is mocked.
         </p>
@@ -108,12 +143,19 @@ export function Console() {
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)] lg:items-start">
         <Playground
+          mode={mode}
+          onModeChange={handleModeChange}
           requestText={requestText}
           onRequestTextChange={setRequestText}
           validation={validation}
           activePreset={activePreset}
           onSelectPreset={handleSelectPreset}
           onFormat={handleFormat}
+          txBase64={txBase64}
+          onTxBase64Change={setTxBase64}
+          allowlistText={allowlistText}
+          onAllowlistTextChange={setAllowlistText}
+          decodeValidation={decodeValidation}
           onSubmit={handleSubmit}
           loading={loading}
         />
@@ -122,13 +164,17 @@ export function Console() {
           error={requestError}
           loading={loading}
           lastRunAt={lastRunAt}
+          endpoint={mode === "raw-tx" ? "/v1/decode-evaluate" : "/v1/simulate"}
         />
       </div>
 
       <footer className="border-t border-slate-800 pt-5 text-xs leading-5 text-slate-500">
         SolGuard Console · Gateway{" "}
         <code className="font-mono text-slate-400">POST /v1/simulate</code> ·{" "}
-        <code className="font-mono text-slate-400">GET /health</code>
+        <code className="font-mono text-slate-400">
+          POST /v1/decode-evaluate
+        </code>{" "}
+        · <code className="font-mono text-slate-400">GET /health</code>
       </footer>
     </main>
   );

@@ -9,6 +9,7 @@ export type {
   AuthorityType,
   ClosedAccount,
   CpiCall,
+  DecodeEvaluateRequest,
   EvaluateRequest,
   GatewayErrorDetail,
   GatewayErrorResponse,

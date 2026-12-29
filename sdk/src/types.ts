@@ -45,6 +45,11 @@ export interface EvaluateRequest {
   allowlist: string[];
 }
 
+export interface DecodeEvaluateRequest {
+  tx_base64: string;
+  allowlist?: string[] | undefined;
+}
+
 export interface RiskFinding {
   rule_id: string;
   title: string;

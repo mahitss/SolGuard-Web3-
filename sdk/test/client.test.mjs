@@ -57,6 +57,80 @@ test("simulate() posts the request and returns a validated RiskReport", async ()
   assert.deepEqual(report, SAFE_REPORT);
 });
 
+test("decodeEvaluate() posts tx_base64 and returns a validated RiskReport", async () => {
+  const decodeRequest = {
+    tx_base64: "AQIDBA==",
+    allowlist: ["TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"],
+  };
+  let capturedUrl;
+  let capturedInit;
+  const client = new SolGuardClient({
+    baseUrl: "http://gateway.test:8080/",
+    timeoutMs: 5000,
+    fetch: async (url, init) => {
+      capturedUrl = url;
+      capturedInit = init;
+      return jsonResponse(SAFE_REPORT);
+    },
+  });
+
+  const report = await client.decodeEvaluate(decodeRequest);
+
+  assert.equal(capturedUrl, "http://gateway.test:8080/v1/decode-evaluate");
+  assert.equal(capturedInit.method, "POST");
+  assert.equal(capturedInit.headers["Content-Type"], "application/json");
+  assert.equal(capturedInit.headers.Accept, "application/json");
+  assert.equal(capturedInit.body, JSON.stringify(decodeRequest));
+  assert.ok(capturedInit.signal instanceof AbortSignal);
+  assert.deepEqual(report, SAFE_REPORT);
+});
+
+test("decodeEvaluate() defaults an omitted allowlist to an empty array", async () => {
+  let capturedInit;
+  const client = new SolGuardClient({
+    baseUrl: "http://gateway.test:8080",
+    fetch: async (_url, init) => {
+      capturedInit = init;
+      return jsonResponse(SAFE_REPORT);
+    },
+  });
+
+  await client.decodeEvaluate({ tx_base64: "AQIDBA==" });
+
+  assert.equal(
+    capturedInit.body,
+    JSON.stringify({ tx_base64: "AQIDBA==", allowlist: [] }),
+  );
+});
+
+test("decodeEvaluate() surfaces a 400 decoder error with status and gateway code", async () => {
+  const client = new SolGuardClient({
+    baseUrl: "http://gateway.test:8080",
+    fetch: async () =>
+      jsonResponse(
+        {
+          error: {
+            code: "invalid_base64",
+            message: "Transaction payload is not valid base64.",
+          },
+        },
+        400,
+      ),
+  });
+
+  await assert.rejects(
+    () => client.decodeEvaluate({ tx_base64: "not-base64!!", allowlist: [] }),
+    (error) => {
+      assert.ok(error instanceof SolGuardApiError);
+      assert.equal(error.name, "SolGuardApiError");
+      assert.equal(error.status, 400);
+      assert.equal(error.code, "invalid_base64");
+      assert.equal(error.message, "Transaction payload is not valid base64.");
+      return true;
+    },
+  );
+});
+
 test("health() calls GET /health and returns the health payload", async () => {
   let capturedUrl;
   let capturedInit;

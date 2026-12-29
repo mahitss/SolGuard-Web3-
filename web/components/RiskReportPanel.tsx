@@ -8,9 +8,10 @@ interface RiskReportPanelProps {
   error: ConsoleApiError | null;
   loading: boolean;
   lastRunAt: string | null;
+  endpoint: string;
 }
 
-function errorHint(error: ConsoleApiError): string {
+function errorHint(error: ConsoleApiError, endpoint: string): string {
   if (error.status === 0) {
     if (error.code === "timeout") {
       return "The client timed out before the gateway responded. Confirm the gateway is running and reachable at the configured URL.";
@@ -26,9 +27,11 @@ function errorHint(error: ConsoleApiError): string {
   }
   switch (error.status) {
     case 400:
-      return "The request was rejected. Check required snapshot fields, enum values, and numeric ranges against the EvaluateRequest contract.";
+      return endpoint === "/v1/decode-evaluate"
+        ? "The request was rejected. Check that tx_base64 is a valid base64-encoded legacy Solana transaction and that the allowlist contains only strings."
+        : "The request was rejected. Check required snapshot fields, enum values, and numeric ranges against the EvaluateRequest contract.";
     case 413:
-      return "The request body is larger than the gateway's 1 MiB limit. Reduce the JSON payload.";
+      return "The request body is larger than the gateway's 1 MiB limit. Reduce the JSON or base64 payload.";
     case 429:
       return "The gateway rate limit was exceeded. Wait for the sliding window to reset before retrying.";
     case 502:
@@ -66,8 +69,9 @@ function EmptyState() {
       </div>
       <p className="text-sm font-medium text-slate-200">No simulation yet</p>
       <p className="max-w-xs text-sm leading-6 text-slate-500">
-        Choose a preset or edit the EvaluateRequest JSON, then run the
-        simulation. A report appears only after the live gateway responds.
+        Choose a preset or edit the EvaluateRequest JSON, or switch to Raw
+        Base64 Tx and paste a transaction, then run the evaluation. A report
+        appears only after the live gateway responds.
       </p>
     </div>
   );
@@ -78,7 +82,7 @@ function LoadingState() {
     <div className="flex flex-col gap-5" role="status" aria-live="polite">
       <div className="flex items-center gap-3 text-sm text-slate-300">
         <Spinner className="h-4 w-4 text-emerald-400" />
-        Evaluating snapshot through the gateway…
+        Evaluating through the gateway…
       </div>
       <div className="h-28 animate-pulse rounded-xl border border-slate-800 bg-slate-800/40" />
       <div className="flex flex-col gap-3">
@@ -92,7 +96,13 @@ function LoadingState() {
   );
 }
 
-function ErrorState({ error }: { error: ConsoleApiError }) {
+function ErrorState({
+  error,
+  endpoint,
+}: {
+  error: ConsoleApiError;
+  endpoint: string;
+}) {
   return (
     <div
       role="alert"
@@ -132,7 +142,9 @@ function ErrorState({ error }: { error: ConsoleApiError }) {
         </div>
       </dl>
 
-      <p className="text-xs leading-5 text-slate-400">{errorHint(error)}</p>
+      <p className="text-xs leading-5 text-slate-400">
+        {errorHint(error, endpoint)}
+      </p>
     </div>
   );
 }
@@ -237,8 +249,8 @@ function ReportState({ report }: { report: RiskReport }) {
       </div>
 
       <p className="border-t border-slate-800/80 pt-4 text-xs leading-5 text-slate-500">
-        Deterministic evaluation of the submitted snapshot by the Rust risk
-        engine. This is not an on-chain transaction simulation.
+        Deterministic evaluation by the Rust risk engine. This is not an
+        on-chain transaction simulation.
       </p>
     </div>
   );
@@ -249,6 +261,7 @@ export function RiskReportPanel({
   error,
   loading,
   lastRunAt,
+  endpoint,
 }: RiskReportPanelProps) {
   return (
     <section
@@ -264,7 +277,7 @@ export function RiskReportPanel({
             Risk Report
           </h2>
           <p className="mt-0.5 text-xs text-slate-500">
-            Live response from POST /v1/simulate
+            Live response from POST {endpoint}
           </p>
         </div>
         {report && !loading && lastRunAt ? (
@@ -278,7 +291,7 @@ export function RiskReportPanel({
         {loading ? (
           <LoadingState />
         ) : error ? (
-          <ErrorState error={error} />
+          <ErrorState error={error} endpoint={endpoint} />
         ) : report ? (
           <ReportState report={report} />
         ) : (

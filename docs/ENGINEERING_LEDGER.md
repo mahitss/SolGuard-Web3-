@@ -17,6 +17,7 @@ This ledger records milestone decisions, status, and verification evidence under
 | SG-M003.1 | Go API Gateway Core & Engine Client | Complete (merged to `main`) |
 | SG-M003.2 | TypeScript SDK & Next.js Console Integration | Complete (merged to `main`) |
 | SG-M004.1 | Merge SG-M003.2, CI SDK Tests & Base64 Transaction Decoder | Complete (merged to `main`) |
+| SG-M004.2 | End-to-End Base64 Decode Wiring (Gateway, SDK, Web) | Complete |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 
@@ -392,6 +393,70 @@ This ledger records milestone decisions, status, and verification evidence under
 - Signatures are parsed and bounds-checked only; cryptographic signature verification and account-key ownership validation require runtime/RPC data and remain deferred.
 - The formatter check could not be run locally because `rustfmt` is not installed for the local toolchain; CI does not currently run a rustfmt check.
 - SG-M004.1 was approved, fast-forward merged into `main` at `a3967b0c2a8138b686bcb09d87a203264d115a92`, and pushed to `origin/main` on 2026-12-29.
+
+## SG-M004.2 — End-to-End Base64 Decode Wiring
+
+**Status:** Complete
+
+**Date:** 2026-12-29
+
+**Branch:** `feat/sg-m004-2-wire-decode` (created from `main` at `c03d3671deac66b0b7229daa8baa025bc66f6459`; not merged into `main` and not pushed, per gated milestone instruction)
+
+**Prerequisite merge:** SG-M004.1 (`feat/sg-m004-1-tx-decoder`, code commit `a3967b0c2a8138b686bcb09d87a203264d115a92`) was already an ancestor of `main` at `c03d3671deac66b0b7229daa8baa025bc66f6459` after the approved merge/push that integrated the remote PR #1 merge commit `77c1bb7`, so no additional fast-forward merge was required before branching.
+
+**Scope:** `gateway/` (`main.go`, `main_test.go`, `internal/engine/client.go`, `internal/engine/client_test.go`), `sdk/` (`src/types.ts`, `src/index.ts`, `src/client.ts`, `test/client.test.mjs`), `web/` (`components/Console.tsx`, `components/Playground.tsx`, `components/RiskReportPanel.tsx`, `lib/validate.ts`), and this ledger. `engine/` was not modified. No new Go, npm, or Rust dependencies were added; `gateway/go.mod`, root `package.json`, and `pnpm-lock.yaml` were unchanged.
+
+**Delivered — Go gateway (`gateway/`):**
+
+- `gateway/internal/engine/client.go`: added `DecodeEvaluate(ctx, payload)` forwarding the exact payload to `POST /decode-evaluate`. `Evaluate` and `DecodeEvaluate` share a private `postJSON` helper so both keep the same `1 MiB` response cap (`MaxResponseBytes`), client timeout and context propagation, redirect-disabled HTTP client, JSON validation, and sentinel error mapping (`ErrUnavailable`, `ErrTimeout`, `ErrResponseTooLarge`, `ErrInvalidResponse`).
+- `gateway/main.go`: registered `POST /v1/decode-evaluate`. `handleDecodeEvaluate` and `handleSimulate` share `handleEngineRoute`, preserving the same per-IP rate limiter (`429` + `Retry-After`), `1 MiB` request cap (`Content-Length` precheck plus `http.MaxBytesReader` → `413`), JSON-object syntax check (`400 invalid_json`), `Content-Type: application/json` and `Cache-Control: no-store` headers, structured error envelope, `502`/`504` engine error mapping, and opt-in CORS (`ALLOWED_ORIGIN`, matching-origin preflight `204`, otherwise `405`). `GET /health` and `POST /v1/simulate` behavior and messages are unchanged.
+- `gateway/internal/engine/client_test.go`: added `DecodeEvaluate` tests for happy-path forwarding to `/decode-evaluate`, structured `400` passthrough, oversized engine response, and timeout.
+- `gateway/main_test.go`: added `/v1/decode-evaluate` route tests for happy path (exact forwarded payload and exact `RiskReport` bytes), engine `400 invalid_base64` passthrough, malformed JSON `400`, wrong methods `405` with `Allow: POST`, oversized body `413` (declared and unknown `Content-Length`), rate limit `429` with `Retry-After` and no engine hit, unreachable engine `502`, engine timeout `504`, and configured-origin CORS/preflight.
+
+**Delivered — TypeScript SDK (`sdk/`):**
+
+- `sdk/src/types.ts`: added `DecodeEvaluateRequest { tx_base64: string; allowlist?: string[] | undefined }`.
+- `sdk/src/index.ts`: re-exports `DecodeEvaluateRequest`.
+- `sdk/src/client.ts`: added `decodeEvaluate(request: DecodeEvaluateRequest): Promise<RiskReport>` posting to `/v1/decode-evaluate`. `simulate()` and `decodeEvaluate()` share a private `postRiskReport` helper that reuses the existing JSON serialization guard (`invalid_request`), `AbortController` timeout, response JSON parsing, structured `SolGuardApiError` mapping, and strict `RiskReport` shape validation. Because the engine requires `allowlist` on the wire, an omitted SDK `allowlist` is normalized to `[]`.
+- `sdk/test/client.test.mjs`: added three tests (16 total): `decodeEvaluate()` happy path with URL/method/headers/body/abort-signal assertions, omitted `allowlist` defaulting to `[]`, and `400 invalid_base64` error passthrough preserving status, code, and message.
+
+**Delivered — Next.js Console (`web/`):**
+
+- `web/components/Playground.tsx`: added a controlled two-mode toggle (`Snapshot JSON` | `Raw Base64 Tx`). Raw mode provides a monospace `tx_base64` textarea, an optional comma-separated allowlist input, a serialized-body byte counter against the 1 MiB gateway limit, and submit/loading labels for the decode route. Snapshot mode keeps presets, JSON editing, byte counter, `Format`, and `Ctrl/Cmd+Enter` submit.
+- Honest-UX disclosure in Raw mode states that the Rust engine decodes legacy wire bytes deterministically, that raw wire bytes do not include live SOL balances, CPI calls, or closed-account rent, so balance- and CPI-based findings (`FULL_SOL_DRAIN`, `UNKNOWN_PROGRAM_CPI`) cannot be inferred from a raw transaction alone, and that versioned v0 transactions are rejected by the decoder.
+- `web/lib/validate.ts`: added `validateDecodeRequest(txBase64, allowlistText)` and `parseAllowlistInput`, which strip whitespace from pasted base64, split/trim comma-separated allowlist entries, reject empty transactions, and cap the serialized `DecodeEvaluateRequest` JSON at 1 MiB. Base64 and wire decoding remain authoritative in the Rust engine so structured `400` decoder errors surface verbatim.
+- `web/components/Console.tsx`: holds mode, `tx_base64`, and allowlist state; clears stale report/error/completion state on mode switch, preset selection, and each submission; submits `client.decodeEvaluate(...)` in Raw mode and `client.simulate(...)` in Snapshot mode; passes the active endpoint to `RiskReportPanel`.
+- `web/components/RiskReportPanel.tsx`: accepts an `endpoint` prop, shows the actual route in the header (`POST /v1/simulate` or `POST /v1/decode-evaluate`), gives a decoder-specific `400` hint in Raw mode, and continues to render the exact `RiskReport` or structured error banner as escaped React text. Empty, loading, and disclaimer copy were generalized for both modes.
+- No mock fallback or fabricated report was added; no `dangerouslySetInnerHTML` or raw HTML injection was introduced.
+
+**Security controls:**
+
+- Consistent `1 MiB` request-body caps on both gateway POST routes and matching client-side byte counters in the web console; engine input caps are unchanged.
+- Rate limiting, JSON-object validation, structured error envelopes, and opt-in CORS (`ALLOWED_ORIGIN`, matching-origin preflight only) are shared by `/v1/simulate` and `/v1/decode-evaluate` through the same gateway handler.
+- `engine/` was not modified; all decoded findings and error messages are rendered as escaped React text. Stale reports are cleared before each request and on failure.
+- No new dependencies; standard library Go, existing TypeScript, and existing Next.js/React stack only.
+- No `git push` was performed for SG-M004.2; it remains unmerged on `feat/sg-m004-2-wire-decode`.
+
+**Verification evidence:**
+
+| Check | Working directory | Command | Result |
+| --- | --- | --- | --- |
+| Gateway tests | `gateway/` | `go test -v ./...` | Pass — 3 packages, 50 top-level tests (37 subtests, 87 total runs), 0 failures |
+| Go static analysis | `gateway/` | `go vet ./...` | Pass — exit 0, no findings |
+| SDK tests | `sdk/` | `pnpm test` (`tsc -p tsconfig.json` then `node --test test/client.test.mjs`) | Pass — 16 tests, 0 failures |
+| Web typecheck | `web/` | `pnpm typecheck` (`tsc --noEmit`) | Pass — exit 0, no output |
+| Web production build | `web/` | `pnpm build` (`next build`, Turbopack) | Pass — compiled successfully; `/` prerendered static |
+| Scope check | repository root | `git diff --name-only main...HEAD` | Only `gateway/`, `sdk/`, `web/`, and this ledger changed; `engine/` untouched |
+| Git cleanliness | repository root | `git status` | Clean after milestone commit |
+
+**Known limitations / deferred to SG-M005.1:**
+
+- No versioned v0 transaction messages or Address Lookup Tables; the engine still rejects them with `unsupported_version`, and the console surfaces that structured error. Versioned transaction decoding remains future work.
+- No RPC simulation or `litesvm` execution: raw wire decoding cannot infer live SOL balances, CPI calls, account owners, or closed-account rent, so `FULL_SOL_DRAIN` and `UNKNOWN_PROGRAM_CPI` cannot trigger from raw transactions alone. The console discloses this limitation instead of implying RPC simulation.
+- No authentication/API keys, TLS termination, shared/persistent rate-limit storage, observability, or deployment hardening yet; the gateway remains a local/trusted component with in-memory per-IP limits and opt-in CORS.
+- No component-level web test runner was added; web verification remains `pnpm typecheck` and `pnpm build`.
+- `DecodeEvaluateRequest` numeric/contract documentation still uses the existing JSON-number model; large `u64` exactness remains a future contract consideration.
+- SG-M004.2 remains unmerged on `feat/sg-m004-2-wire-decode` and was not pushed to `origin` per milestone instruction.
 
 ## Update protocol
 

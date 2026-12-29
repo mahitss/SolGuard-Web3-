@@ -174,6 +174,142 @@ func TestEvaluateForwardsStructuredEngineError(t *testing.T) {
 	}
 }
 
+func TestDecodeEvaluateSuccess(t *testing.T) {
+	const requestBody = `{"tx_base64":"AQID","allowlist":[]}`
+	const responseBody = `{"score":0,"severity":"Safe","findings":[]}`
+
+	type captured struct {
+		method      string
+		path        string
+		contentType string
+		accept      string
+		body        string
+	}
+	got := make(chan captured, 1)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		got <- captured{
+			method:      r.Method,
+			path:        r.URL.Path,
+			contentType: r.Header.Get("Content-Type"),
+			accept:      r.Header.Get("Accept"),
+			body:        string(body),
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(responseBody))
+	}))
+	defer server.Close()
+
+	client, err := New(server.URL, time.Second)
+	if err != nil {
+		t.Fatalf("New returned error: %v", err)
+	}
+
+	result, err := client.DecodeEvaluate(context.Background(), []byte(requestBody))
+	if err != nil {
+		t.Fatalf("DecodeEvaluate returned error: %v", err)
+	}
+	if result.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", result.StatusCode)
+	}
+	if string(result.Body) != responseBody {
+		t.Fatalf("body = %q, want %q", result.Body, responseBody)
+	}
+
+	select {
+	case c := <-got:
+		if c.method != http.MethodPost {
+			t.Errorf("method = %q, want POST", c.method)
+		}
+		if c.path != "/decode-evaluate" {
+			t.Errorf("path = %q, want /decode-evaluate", c.path)
+		}
+		if c.contentType != "application/json" {
+			t.Errorf("Content-Type = %q, want application/json", c.contentType)
+		}
+		if c.accept != "application/json" {
+			t.Errorf("Accept = %q, want application/json", c.accept)
+		}
+		if c.body != requestBody {
+			t.Errorf("body = %q, want %q", c.body, requestBody)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("mock engine did not receive the forwarded decode request")
+	}
+}
+
+func TestDecodeEvaluateForwardsStructuredEngineError(t *testing.T) {
+	const errorBody = `{"error":{"code":"invalid_base64","message":"Transaction payload is not valid base64."}}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/decode-evaluate" {
+			t.Errorf("path = %q, want /decode-evaluate", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(errorBody))
+	}))
+	defer server.Close()
+
+	client, err := New(server.URL, time.Second)
+	if err != nil {
+		t.Fatalf("New returned error: %v", err)
+	}
+
+	result, err := client.DecodeEvaluate(context.Background(), []byte(`{"tx_base64":"***","allowlist":[]}`))
+	if err != nil {
+		t.Fatalf("DecodeEvaluate returned error: %v", err)
+	}
+	if result.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", result.StatusCode)
+	}
+	if string(result.Body) != errorBody {
+		t.Fatalf("body = %q, want %q", result.Body, errorBody)
+	}
+}
+
+func TestDecodeEvaluateRejectsOversizedEngineResponse(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(bytes.Repeat([]byte("a"), MaxResponseBytes+1))
+	}))
+	defer server.Close()
+
+	client, err := New(server.URL, time.Second)
+	if err != nil {
+		t.Fatalf("New returned error: %v", err)
+	}
+
+	_, err = client.DecodeEvaluate(context.Background(), []byte(`{}`))
+	if !errors.Is(err, ErrResponseTooLarge) {
+		t.Fatalf("error = %v, want ErrResponseTooLarge", err)
+	}
+}
+
+func TestDecodeEvaluateTimesOut(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(300 * time.Millisecond):
+		}
+	}))
+	defer server.Close()
+
+	client, err := New(server.URL, 40*time.Millisecond)
+	if err != nil {
+		t.Fatalf("New returned error: %v", err)
+	}
+
+	start := time.Now()
+	_, err = client.DecodeEvaluate(context.Background(), []byte(`{}`))
+	if !errors.Is(err, ErrTimeout) {
+		t.Fatalf("error = %v, want ErrTimeout", err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("timeout took %v, want well under 1s", elapsed)
+	}
+}
+
 func TestEvaluateRejectsOversizedEngineResponse(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

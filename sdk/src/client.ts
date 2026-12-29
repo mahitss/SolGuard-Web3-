@@ -1,4 +1,5 @@
 import type {
+  DecodeEvaluateRequest,
   EvaluateRequest,
   HealthResponse,
   RiskFinding,
@@ -251,6 +252,23 @@ export class SolGuardClient {
   }
 
   async simulate(request: EvaluateRequest): Promise<RiskReport> {
+    return this.postRiskReport("/v1/simulate", request);
+  }
+
+  async decodeEvaluate(request: DecodeEvaluateRequest): Promise<RiskReport> {
+    // The engine requires allowlist on the wire even though it is optional in
+    // the SDK request type; omit-equivalent defaults to an empty allowlist.
+    const payload: DecodeEvaluateRequest = {
+      tx_base64: request.tx_base64,
+      allowlist: request.allowlist ?? [],
+    };
+    return this.postRiskReport("/v1/decode-evaluate", payload);
+  }
+
+  private async postRiskReport(
+    path: string,
+    request: EvaluateRequest | DecodeEvaluateRequest,
+  ): Promise<RiskReport> {
     let body: string;
     try {
       const serialized = JSON.stringify(request);
@@ -266,11 +284,7 @@ export class SolGuardClient {
       );
     }
 
-    const { status, payload } = await this.requestJson(
-      "/v1/simulate",
-      "POST",
-      body,
-    );
+    const { status, payload } = await this.requestJson(path, "POST", body);
     if (!isRiskReport(payload)) {
       throw new SolGuardApiError(
         status,
