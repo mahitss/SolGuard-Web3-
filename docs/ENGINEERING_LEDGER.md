@@ -18,7 +18,8 @@ This ledger records milestone decisions, status, and verification evidence under
 | SG-M003.2 | TypeScript SDK & Next.js Console Integration | Complete (merged to `main`) |
 | SG-M004.1 | Merge SG-M003.2, CI SDK Tests & Base64 Transaction Decoder | Complete (merged to `main`) |
 | SG-M004.2 | End-to-End Base64 Decode Wiring (Gateway, SDK, Web) | Complete (merged to `main`) |
-| SG-M005.1 | Merge SG-M004.2, API Key Auth, Request Logging & Docker Packaging | Complete |
+| SG-M005.1 | Merge SG-M004.2, API Key Auth, Request Logging & Docker Packaging | Complete (merged to `main`) |
+| SG-M005.2 | Merge SG-M005.1, Optional Client X-API-Key Support & Pre-Release Freeze | Complete |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 
@@ -461,11 +462,11 @@ This ledger records milestone decisions, status, and verification evidence under
 
 ## SG-M005.1 — Merge SG-M004.2, API Key Auth, Request Logging & Docker Packaging
 
-**Status:** Complete
+**Status:** Complete (merged to `main`)
 
 **Date:** 2026-12-29
 
-**Branch:** `feat/sg-m005-1-auth-and-docker` (created from `main` at `5aaec42283991f3a40ae73a9e4dfd59a9d56c11d`; not merged into `main` and not pushed, per gated milestone instruction)
+**Branch:** `feat/sg-m005-1-auth-and-docker` (created from `main` at `5aaec42283991f3a40ae73a9e4dfd59a9d56c11d`; fast-forward merged into `main` at `492e574191886e3c3cef84bf3dc543001fd83dea` during SG-M005.2 on 2026-12-29; not pushed)
 
 **Prerequisite merge:** SG-M004.2 (`feat/sg-m004-2-wire-decode`, commit `dcbbbf921c265d37dd1449489ac4bd1c10438385`) had already been fast-forward merged into `main` at `dcbbbf9` and pushed to `origin/main` on 2026-12-29, with ledger commit `5aaec42` recording the merge/push. `git merge-base --is-ancestor feat/sg-m004-2-wire-decode main` returned 0 before branching, so no additional merge step was required.
 
@@ -521,9 +522,60 @@ This ledger records milestone decisions, status, and verification evidence under
 - No live Devnet/mainnet RPC simulation or `litesvm` execution; raw wire decoding still cannot infer live SOL balances, CPI calls, account owners, or closed-account rent, and versioned v0 transactions remain unsupported.
 - API keys are static SHA-256 digests with no key rotation tooling, per-key quotas/audit identity, OAuth/JWT, or secret-manager integration; clients must send `X-API-Key` over TLS in production, which is not terminated by these containers.
 - Request logging writes JSON access lines to stdout only (no log shipping/retention, metrics, tracing, or alerting), and rate limiting remains in-memory per gateway instance (not shared across replicas).
-- SDK and web console were intentionally not modified and do not send `X-API-Key` yet, so enabling auth requires clients to add the header or use a proxy.
+- At SG-M005.1 completion the SDK and web console did not yet send `X-API-Key`; optional client support was delivered in SG-M005.2.
 - No Docker healthchecks were added because the minimal runtime images intentionally omit `curl`/`wget`; compose uses `depends_on` without health-gated startup.
-- SG-M005.1 remains unmerged on `feat/sg-m005-1-auth-and-docker` and was not pushed per milestone instruction.
+- SG-M005.1 was fast-forward merged into local `main` during SG-M005.2 and was not pushed to `origin`.
+
+## SG-M005.2 — Merge SG-M005.1, Optional Client X-API-Key Support & Pre-Release Freeze
+
+**Status:** Complete
+
+**Date:** 2026-12-29
+
+**Branch:** `feat/sg-m005-2-client-auth-polish` (created from `main` at `492e574191886e3c3cef84bf3dc543001fd83dea`; not merged into `main` and not pushed, per gated milestone instruction)
+
+**Prerequisite merge:** `feat/sg-m005-1-auth-and-docker` (`492e574191886e3c3cef84bf3dc543001fd83dea`) was fast-forward merged into `main` on 2026-12-29, advancing `main` from `5aaec42283991f3a40ae73a9e4dfd59a9d56c11d` to `492e574191886e3c3cef84bf3dc543001fd83dea` with no merge commit. `origin/main` remains at `5aaec42` because `git push` was not run.
+
+**Scope:** `sdk/src/client.ts`, `sdk/test/client.test.mjs`, `web/lib/gateway.ts`, `web/components/Console.tsx`, `web/components/Playground.tsx`, `web/components/RiskReportPanel.tsx`, and this ledger. `engine/` and `gateway/` were not modified; `sdk/src/index.ts` and `sdk/src/types.ts` already exported `SolGuardClientOptions` and required no change. No new npm, Go, or Rust dependencies were added.
+
+**Delivered — Optional SDK API key (`sdk/src/client.ts`, `sdk/test/client.test.mjs`):**
+
+- `SolGuardClientOptions` adds optional `apiKey?: string`. The constructor trims it and stores it only in a private instance field; unset, empty, or whitespace-only values disable the header.
+- When configured, `X-API-Key` is attached to `POST /v1/simulate` and `POST /v1/decode-evaluate` requests alongside `Accept` and `Content-Type`. `GET /health` never receives the header even when a key is configured.
+- The SDK never logs, persists, or includes the key in error messages. A structured gateway `401` response (`{"error":{"code":"unauthorized","message":"Missing or invalid API key."}}`) maps through the existing error path to a `SolGuardApiError` with `status === 401`, `code === "unauthorized"`, and the gateway message.
+- Unit tests added for: key sent (trimmed) on both POST routes; header omitted for unset/empty/whitespace keys; header never sent on `health()`; `401 unauthorized` mapping on both POST routes with no key leakage in the error. SDK suite now has 20 passing tests.
+
+**Delivered — Optional web console API key (`web/`):**
+
+- `web/components/Console.tsx` holds `apiKey` only in React component state (`useState`) for the current tab and passes it to the Playground input and `getGatewayClient(apiKey)` on submit. It is never written to `localStorage`, `sessionStorage`, cookies, URL parameters, or `NEXT_PUBLIC_*` variables, and is never logged.
+- `web/components/Playground.tsx` adds an optional controlled `input` with `type="password"`, `autoComplete="off"`, `spellCheck={false}`, `autoCapitalize="off"`, and `autoCorrect="off"`, labeled "API key (X-API-Key)" with the explicit note "Optional — memory only, never stored." Helper text states the key is sent only on the two POST routes and never to `/health` or browser storage.
+- `web/lib/gateway.ts` keeps the existing cached unauthenticated client for `/health`/status checks. When a non-empty trimmed key is supplied, it builds a fresh short-lived `SolGuardClient` for that submission only, so the key is never retained in module-level cache.
+- `web/components/RiskReportPanel.tsx` adds a `401` error hint directing the user to the optional API key field without echoing any key value.
+- Source scan of `sdk/` and `web/` found no `localStorage`, `sessionStorage`, `document.cookie`, or `console.*` usage.
+
+**Verification evidence:**
+
+| Check | Working directory | Command | Result |
+| --- | --- | --- | --- |
+| SDK tests (build + unit) | `sdk/` | `pnpm test` | Pass — 20 tests, 20 pass, 0 fail, exit 0 |
+| SDK typecheck | `sdk/` | `pnpm typecheck` | Pass — exit 0 |
+| Web typecheck | `web/` | `pnpm typecheck` | Pass — exit 0 |
+| Web production build | `web/` | `pnpm build` | Pass — Next.js 16.5.3 compiled successfully in 35.0s; static routes `/`, `/_not-found`, `/icon.svg`; exit 0 |
+| Engine regression tests | `engine/` | `cargo test --locked --all-targets` | Pass — 62 tests (lib 2, decoder 20, json_api 13, risk_engine 27), 0 failed, exit 0 |
+| Gateway regression tests | `gateway/` | `go test -count=1 -v ./...` | Pass — 64 top-level tests + 64 subtests (128 runs across 4 packages), 0 failures, exit 0 |
+| Gateway static analysis | `gateway/` | `go vet ./...` | Pass — exit 0, no output |
+| Security scan | repository root | `git grep -n -E "localStorage|sessionStorage|document\.cookie|console\.(log|debug|info|warn|error)" -- sdk web` | No matches |
+| Scope check | repository root | `git diff --name-only main...HEAD` (after commit) | Only `sdk/`, `web/`, and this ledger changed; `engine/` and `gateway/` untouched |
+| Git cleanliness | repository root | `git status` | Clean after milestone commit |
+
+**Known limitations / remaining before final EOS v1.0 Release Certification:**
+
+- No hosted CI run, remote push, registry image publish, or deployed environment verification for this branch; all evidence is local. The stack still needs production TLS termination because `X-API-Key` is sent as a request header and is only as private as the transport.
+- No browser end-to-end automation or component test runner exists in `web/`; API key UI behavior is covered by TypeScript typecheck, production build, and source review. The key lives in the current tab's memory only and must be re-entered after a reload; it is not protected from XSS or malicious browser extensions, and no CSP is added in this milestone.
+- Gateway API keys remain static shared-secret SHA-256 digests in `API_KEYS_SHA256`; there is no key rotation tooling, per-key identity/quota/audit trail, or secret-manager integration.
+- No live Devnet/mainnet RPC simulation or `litesvm` execution; versioned v0 transactions and live account state (SOL balances, CPI calls, account owners, closed-account rent) remain unsupported.
+- Observability and scaling remain basic: JSON access logs go to stdout only, rate limiting is in-memory per gateway instance, and Docker healthchecks are absent because runtime images lack `curl`/`wget`.
+- SG-M005.2 remains unmerged on `feat/sg-m005-2-client-auth-polish` and was not pushed.
 
 ## Update protocol
 

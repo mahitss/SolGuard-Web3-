@@ -30,6 +30,8 @@ function errorHint(error: ConsoleApiError, endpoint: string): string {
       return endpoint === "/v1/decode-evaluate"
         ? "The request was rejected. Check that tx_base64 is a valid base64-encoded legacy Solana transaction and that the allowlist contains only strings."
         : "The request was rejected. Check required snapshot fields, enum values, and numeric ranges against the EvaluateRequest contract.";
+    case 401:
+      return "The gateway requires a valid API key. Enter the key matching API_KEYS_SHA256 in the optional API key field above and try again.";
     case 413:
       return "The request body is larger than the gateway's 1 MiB limit. Reduce the JSON or base64 payload.";
     case 429:

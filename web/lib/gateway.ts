@@ -1,4 +1,5 @@
 import { SolGuardApiError, SolGuardClient } from "@solguard/sdk";
+import type { SolGuardClientOptions } from "@solguard/sdk";
 
 export const GATEWAY_TIMEOUT_MS = 8_000;
 
@@ -41,26 +42,42 @@ export function toConsoleApiError(error: unknown): ConsoleApiError {
   };
 }
 
+function buildGatewayClient(apiKey?: string): GatewayClientSetup {
+  try {
+    const baseUrl = readPublicGatewayUrl();
+    const options: SolGuardClientOptions = { timeoutMs: GATEWAY_TIMEOUT_MS };
+    if (baseUrl !== undefined) {
+      options.baseUrl = baseUrl;
+    }
+    if (apiKey !== undefined) {
+      options.apiKey = apiKey;
+    }
+    return { client: new SolGuardClient(options), configError: null };
+  } catch (error) {
+    return { client: null, configError: toConsoleApiError(error) };
+  }
+}
+
 /**
- * Creates the browser-side SDK client once. NEXT_PUBLIC_GATEWAY_URL is a
- * public endpoint only; never place secrets in NEXT_PUBLIC_* variables.
+ * Creates the browser-side SDK client. Without an API key the unauthenticated
+ * client is created once and reused. With a key, a fresh client is returned
+ * for that call only and the key is never cached in module state or storage.
+ * NEXT_PUBLIC_GATEWAY_URL is a public endpoint only; never place secrets in
+ * NEXT_PUBLIC_* variables.
  */
-export function getGatewayClient(): GatewayClientSetup {
+export function getGatewayClient(apiKey?: string): GatewayClientSetup {
+  const trimmedApiKey = typeof apiKey === "string" ? apiKey.trim() : "";
+  if (trimmedApiKey.length > 0) {
+    return buildGatewayClient(trimmedApiKey);
+  }
+
   if (initialized) {
     return { client: cachedClient, configError: cachedConfigError };
   }
   initialized = true;
 
-  try {
-    const baseUrl = readPublicGatewayUrl();
-    cachedClient = new SolGuardClient(
-      baseUrl === undefined
-        ? { timeoutMs: GATEWAY_TIMEOUT_MS }
-        : { baseUrl, timeoutMs: GATEWAY_TIMEOUT_MS },
-    );
-  } catch (error) {
-    cachedConfigError = toConsoleApiError(error);
-  }
-
-  return { client: cachedClient, configError: cachedConfigError };
+  const setup = buildGatewayClient();
+  cachedClient = setup.client;
+  cachedConfigError = setup.configError;
+  return setup;
 }

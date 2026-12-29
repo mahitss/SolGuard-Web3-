@@ -24,6 +24,8 @@ export function Console() {
   const [requestText, setRequestText] = useState(DEFAULT_PRESET.payload);
   const [txBase64, setTxBase64] = useState("");
   const [allowlistText, setAllowlistText] = useState("");
+  // Held in React memory only for this tab; never persisted or logged.
+  const [apiKey, setApiKey] = useState("");
   const [loading, setLoading] = useState(false);
   const [report, setReport] = useState<RiskReport | null>(null);
   const [requestError, setRequestError] = useState<ConsoleApiError | null>(
@@ -97,7 +99,7 @@ export function Console() {
     setLoading(true);
     clearResult();
 
-    const { client, configError } = getGatewayClient();
+    const { client, configError } = getGatewayClient(apiKey);
     if (!client) {
       setRequestError(
         configError ?? {
@@ -156,6 +158,8 @@ export function Console() {
           allowlistText={allowlistText}
           onAllowlistTextChange={setAllowlistText}
           decodeValidation={decodeValidation}
+          apiKey={apiKey}
+          onApiKeyChange={setApiKey}
           onSubmit={handleSubmit}
           loading={loading}
         />

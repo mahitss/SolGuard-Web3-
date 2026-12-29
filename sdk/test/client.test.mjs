@@ -160,6 +160,121 @@ test("health() calls GET /health and returns the health payload", async () => {
   });
 });
 
+test("simulate() and decodeEvaluate() send X-API-Key when configured", async () => {
+  const calls = [];
+  const client = new SolGuardClient({
+    baseUrl: "http://gateway.test:8080",
+    apiKey: "  test-api-key  ",
+    fetch: async (url, init) => {
+      calls.push({ url, init });
+      return jsonResponse(SAFE_REPORT);
+    },
+  });
+
+  await client.simulate(SAMPLE_REQUEST);
+  await client.decodeEvaluate({ tx_base64: "AQIDBA==", allowlist: [] });
+
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].url, "http://gateway.test:8080/v1/simulate");
+  assert.equal(calls[0].init.headers["X-API-Key"], "test-api-key");
+  assert.equal(calls[0].init.headers["Content-Type"], "application/json");
+  assert.equal(calls[1].url, "http://gateway.test:8080/v1/decode-evaluate");
+  assert.equal(calls[1].init.headers["X-API-Key"], "test-api-key");
+  assert.equal(calls[1].init.headers["Content-Type"], "application/json");
+});
+
+test("X-API-Key is omitted when apiKey is unset, empty, or whitespace", async () => {
+  for (const options of [
+    {},
+    { apiKey: undefined },
+    { apiKey: "" },
+    { apiKey: "   " },
+  ]) {
+    const calls = [];
+    const client = new SolGuardClient({
+      baseUrl: "http://gateway.test:8080",
+      ...options,
+      fetch: async (url, init) => {
+        calls.push({ url, init });
+        return jsonResponse(SAFE_REPORT);
+      },
+    });
+
+    await client.simulate(SAMPLE_REQUEST);
+    await client.decodeEvaluate({ tx_base64: "AQIDBA==", allowlist: [] });
+
+    for (const call of calls) {
+      assert.equal(
+        Object.hasOwn(call.init.headers, "X-API-Key"),
+        false,
+        `unexpected X-API-Key on ${call.url}`,
+      );
+    }
+  }
+});
+
+test("health() never sends X-API-Key even when configured", async () => {
+  let capturedInit;
+  const client = new SolGuardClient({
+    baseUrl: "http://gateway.test:8080",
+    apiKey: "test-api-key",
+    fetch: async (_url, init) => {
+      capturedInit = init;
+      return jsonResponse({
+        service: "solguard-gateway",
+        status: "ok",
+        engine: "ok",
+      });
+    },
+  });
+
+  await client.health();
+
+  assert.equal(capturedInit.method, "GET");
+  assert.equal(Object.hasOwn(capturedInit.headers, "X-API-Key"), false);
+});
+
+test("401 unauthorized responses map to SolGuardApiError without leaking the key", async () => {
+  const secret = "super-secret-api-key-value";
+  for (const invoke of [
+    (client) => client.simulate(SAMPLE_REQUEST),
+    (client) =>
+      client.decodeEvaluate({ tx_base64: "AQIDBA==", allowlist: [] }),
+  ]) {
+    let capturedInit;
+    const client = new SolGuardClient({
+      baseUrl: "http://gateway.test:8080",
+      apiKey: secret,
+      fetch: async (_url, init) => {
+        capturedInit = init;
+        return jsonResponse(
+          {
+            error: {
+              code: "unauthorized",
+              message: "Missing or invalid API key.",
+            },
+          },
+          401,
+        );
+      },
+    });
+
+    await assert.rejects(
+      () => invoke(client),
+      (error) => {
+        assert.ok(error instanceof SolGuardApiError);
+        assert.equal(error.name, "SolGuardApiError");
+        assert.equal(error.status, 401);
+        assert.equal(error.code, "unauthorized");
+        assert.equal(error.message, "Missing or invalid API key.");
+        assert.equal(error.message.includes(secret), false);
+        return true;
+      },
+    );
+    assert.equal(capturedInit.headers["X-API-Key"], secret);
+  }
+});
+
 test("simulate() surfaces a 429 rate-limit error with status and gateway code", async () => {
   const client = new SolGuardClient({
     baseUrl: "http://gateway.test:8080",

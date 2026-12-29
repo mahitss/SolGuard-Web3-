@@ -19,6 +19,11 @@ export interface SolGuardClientOptions {
   timeoutMs?: number | undefined;
   /** Optional fetch implementation, primarily useful for tests or custom runtimes. */
   fetch?: FetchLike | undefined;
+  /**
+   * Optional gateway API key sent as X-API-Key on POST /v1/simulate and
+   * POST /v1/decode-evaluate (never on GET /health). Stored in memory only.
+   */
+  apiKey?: string | undefined;
 }
 
 /**
@@ -201,6 +206,7 @@ export class SolGuardClient {
   readonly baseUrl: string;
   readonly timeoutMs: number;
   private readonly fetchImpl: FetchLike;
+  private readonly apiKey: string | undefined;
 
   constructor(options: SolGuardClientOptions = {}) {
     const explicitBaseUrl = options.baseUrl?.trim();
@@ -237,6 +243,10 @@ export class SolGuardClient {
       );
     }
     this.fetchImpl = fetchCandidate;
+
+    const trimmedApiKey =
+      typeof options.apiKey === "string" ? options.apiKey.trim() : "";
+    this.apiKey = trimmedApiKey.length > 0 ? trimmedApiKey : undefined;
   }
 
   async health(): Promise<HealthResponse> {
@@ -310,6 +320,10 @@ export class SolGuardClient {
     const headers: Record<string, string> = { Accept: "application/json" };
     if (body !== undefined) {
       headers["Content-Type"] = "application/json";
+    }
+    // GET /health stays unauthenticated; only POST endpoints receive the key.
+    if (method === "POST" && this.apiKey !== undefined) {
+      headers["X-API-Key"] = this.apiKey;
     }
     const init: RequestInit = {
       method,

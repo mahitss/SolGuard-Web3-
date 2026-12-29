@@ -26,6 +26,8 @@ interface PlaygroundProps {
   allowlistText: string;
   onAllowlistTextChange: (value: string) => void;
   decodeValidation: DecodeRequestValidation;
+  apiKey: string;
+  onApiKeyChange: (value: string) => void;
   onSubmit: () => void | Promise<void>;
   loading: boolean;
 }
@@ -44,6 +46,8 @@ export function Playground({
   allowlistText,
   onAllowlistTextChange,
   decodeValidation,
+  apiKey,
+  onApiKeyChange,
   onSubmit,
   loading,
 }: PlaygroundProps) {
@@ -107,6 +111,39 @@ export function Playground({
             Raw Base64 Tx
           </button>
         </div>
+      </div>
+
+      <div className="flex flex-col gap-2 rounded-xl border border-slate-800 bg-slate-950/60 px-4 py-3">
+        <label
+          htmlFor="api-key"
+          className="flex flex-wrap items-baseline justify-between gap-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-400"
+        >
+          <span>
+            API key{" "}
+            <span className="font-mono normal-case tracking-normal text-slate-500">
+              (X-API-Key)
+            </span>
+          </span>
+          <span className="font-normal normal-case tracking-normal text-slate-500">
+            Optional — memory only, never stored.
+          </span>
+        </label>
+        <input
+          id="api-key"
+          type="password"
+          value={apiKey}
+          onChange={(event) => onApiKeyChange(event.target.value)}
+          autoComplete="off"
+          spellCheck={false}
+          autoCapitalize="off"
+          autoCorrect="off"
+          placeholder="Enter gateway API key if API_KEYS_SHA256 is configured"
+          className="w-full rounded-lg border border-slate-800 bg-slate-950/80 px-3 py-2 font-mono text-[13px] text-slate-200 placeholder:text-slate-600 focus:border-emerald-400/50 focus:outline-none focus:ring-1 focus:ring-emerald-400/20"
+        />
+        <p className="text-xs leading-5 text-slate-500">
+          Sent only on POST /v1/simulate and POST /v1/decode-evaluate; never
+          sent to GET /health and never saved in browser storage.
+        </p>
       </div>
 
       {isRawTx ? (
