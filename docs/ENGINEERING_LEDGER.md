@@ -16,7 +16,7 @@ This ledger records milestone decisions, status, and verification evidence under
 | SG-M002.2 | Engine JSON API & Local Evaluation Server | Complete (merged to `main`) |
 | SG-M003.1 | Go API Gateway Core & Engine Client | Complete (merged to `main`) |
 | SG-M003.2 | TypeScript SDK & Next.js Console Integration | Complete (merged to `main`) |
-| SG-M004.1 | Merge SG-M003.2, CI SDK Tests & Base64 Transaction Decoder | Complete |
+| SG-M004.1 | Merge SG-M003.2, CI SDK Tests & Base64 Transaction Decoder | Complete (merged to `main`) |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 
@@ -183,7 +183,7 @@ This ledger records milestone decisions, status, and verification evidence under
 
 **Date:** 2026-12-29
 
-**Branch:** `feat/sg-m003-1-gateway-core` (created from `main` at `4abb3c2051632f8409da308805515ce2e0d4e469`; commit `69625a1ed62e6621db4dcdfd5a53a43bd8a95b33`; approved and fast-forward merged into `main` on 2026-12-29 as the SG-M003.2 prerequisite; not pushed)
+**Branch:** `feat/sg-m003-1-gateway-core` (created from `main` at `4abb3c2051632f8409da308805515ce2e0d4e469`; commit `69625a1ed62e6621db4dcdfd5a53a43bd8a95b33`; approved and fast-forward merged into `main` on 2026-12-29 as the SG-M003.2 prerequisite; pushed to `origin/main` on 2026-12-29)
 
 **Prerequisite merge:** `feat/sg-m002-2-engine-json-api` was fast-forward merged into `main` (`main` moved from `8b1ef7c834dedc7e861ade59f99f2dd7246c26ec` to `4abb3c2051632f8409da308805515ce2e0d4e469`) before creating this feature branch.
 
@@ -244,7 +244,7 @@ This ledger records milestone decisions, status, and verification evidence under
 - No authentication/API keys, TLS termination, metrics, request IDs, structured access logs, graceful shutdown, or persistence in the gateway yet; it is intended for local/trusted deployment behind a front proxy.
 - No CORS credentials/cookies (`Access-Control-Allow-Credentials` is not set) and only a single exact `ALLOWED_ORIGIN` value is supported (or explicit `*`).
 - Race detector evidence is not available locally because the CGO C compiler is incomplete; mutex-protected concurrent limiter behavior is covered by a concurrency test run without `-race`. Hosted CI currently runs `go test -v ./...` without `-race`.
-- SG-M003.1 was approved and fast-forward merged into `main` at `69625a1ed62e6621db4dcdfd5a53a43bd8a95b33` before SG-M003.2 began; it has not been pushed to `origin`.
+- SG-M003.1 was approved, fast-forward merged into `main` at `69625a1ed62e6621db4dcdfd5a53a43bd8a95b33` before SG-M003.2 began, and pushed to `origin/main` on 2026-12-29.
 
 ## SG-M003.2 — TypeScript SDK & Next.js Console Integration
 
@@ -252,7 +252,7 @@ This ledger records milestone decisions, status, and verification evidence under
 
 **Date:** 2026-12-29
 
-**Branch:** `feat/sg-m003-2-sdk-web-console` (created from `main` at `69625a1ed62e6621db4dcdfd5a53a43bd8a95b33`; commit `59a6310aa666a74ed5f6bdb5b8a7c70c06cfa6b4`; approved and fast-forward merged into `main` on 2026-12-29 as the SG-M004.1 prerequisite; not pushed)
+**Branch:** `feat/sg-m003-2-sdk-web-console` (created from `main` at `69625a1ed62e6621db4dcdfd5a53a43bd8a95b33`; commit `59a6310aa666a74ed5f6bdb5b8a7c70c06cfa6b4`; approved and fast-forward merged into `main` on 2026-12-29 as the SG-M004.1 prerequisite; pushed to `origin/main` on 2026-12-29)
 
 **Prerequisite merge:** `feat/sg-m003-1-gateway-core` was fast-forward merged into `main` (`main` moved from `4abb3c2051632f8409da308805515ce2e0d4e469` to `69625a1ed62e6621db4dcdfd5a53a43bd8a95b33`) before creating this feature branch.
 
@@ -321,15 +321,15 @@ This ledger records milestone decisions, status, and verification evidence under
 - The browser requires the gateway to allow the console origin via `ALLOWED_ORIGIN`; the console cannot bypass CORS and intentionally reports an offline/network error until configured.
 - SDK unit tests are run locally via `pnpm --filter @solguard/sdk test`; the scope of this milestone excluded `.github/workflows/ci.yml` changes, so CI still runs SDK typecheck only. The web console has no component test runner (typecheck, production build, and live browser smoke checks were used).
 - Gateway and engine remain local/trusted-deployment components without auth, persistence, or shared rate-limit state; browser health polling runs every 15 seconds per tab.
-- SG-M003.2 was approved and fast-forward merged into `main` at `59a6310aa666a74ed5f6bdb5b8a7c70c06cfa6b4` before SG-M004.1 began; it has not been pushed to `origin`.
+- SG-M003.2 was approved, fast-forward merged into `main` at `59a6310aa666a74ed5f6bdb5b8a7c70c06cfa6b4` before SG-M004.1 began, and pushed to `origin/main` on 2026-12-29.
 
 ## SG-M004.1 — Merge SG-M003.2, CI SDK Tests & Base64 Transaction Decoder
 
-**Status:** Complete
+**Status:** Complete (merged to `main`)
 
 **Date:** 2026-12-29
 
-**Branch:** `feat/sg-m004-1-tx-decoder` (created from `main` at `59a6310aa666a74ed5f6bdb5b8a7c70c06cfa6b4`; not merged into `main` and not pushed, per gated milestone instruction)
+**Branch:** `feat/sg-m004-1-tx-decoder` (created from `main` at `59a6310aa666a74ed5f6bdb5b8a7c70c06cfa6b4`; commit `a3967b0c2a8138b686bcb09d87a203264d115a92`; approved and fast-forward merged into `main` on 2026-12-29; pushed to `origin/main` on 2026-12-29)
 
 **Prerequisite merge:** `feat/sg-m003-2-sdk-web-console` was fast-forward merged into `main` (`main` moved from `69625a1ed62e6621db4dcdfd5a53a43bd8a95b33` to `59a6310aa666a74ed5f6bdb5b8a7c70c06cfa6b4`) before creating this feature branch.
 
@@ -391,7 +391,7 @@ This ledger records milestone decisions, status, and verification evidence under
 - SPL Token decoding covers the listed top-level discriminators (3, 4, 6, 9, 12, 13); other SPL Token/Token-2022 tags and extensions are represented as unknown summaries without decoded fields. No Anchor IDL or account-data decoding.
 - Signatures are parsed and bounds-checked only; cryptographic signature verification and account-key ownership validation require runtime/RPC data and remain deferred.
 - The formatter check could not be run locally because `rustfmt` is not installed for the local toolchain; CI does not currently run a rustfmt check.
-- SG-M004.1 remains unmerged on `feat/sg-m004-1-tx-decoder` and was not pushed to `origin` per milestone instruction.
+- SG-M004.1 was approved, fast-forward merged into `main` at `a3967b0c2a8138b686bcb09d87a203264d115a92`, and pushed to `origin/main` on 2026-12-29.
 
 ## Update protocol
 
