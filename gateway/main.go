@@ -1,51 +1,338 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
+	"math"
+	"net"
 	"net/http"
 	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/mahitss/solguard/gateway/internal/engine"
+	"github.com/mahitss/solguard/gateway/internal/ratelimit"
 )
 
-const serviceName = "solguard-gateway"
+const (
+	serviceName = "solguard-gateway"
+
+	defaultPort          = "8080"
+	maxRequestBodyBytes  = 1 << 20
+	engineHealthTimeout  = 1 * time.Second
+	serverReadHeaderTime = 5 * time.Second
+	serverReadTime       = 10 * time.Second
+	serverWriteTime      = 15 * time.Second
+	serverIdleTime       = 60 * time.Second
+	serverMaxHeaderBytes = 16 << 10
+
+	fallbackErrorJSON = `{"error":{"code":"internal_error","message":"Failed to encode response."}}`
+)
 
 type healthResponse struct {
 	Service string `json:"service"`
 	Status  string `json:"status"`
+	Engine  string `json:"engine,omitempty"`
 }
 
+type errorEnvelope struct {
+	Error errorBody `json:"error"`
+}
+
+type errorBody struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+type gatewayConfig struct {
+	Engine        *engine.Client
+	Limiter       *ratelimit.Limiter
+	AllowedOrigin string
+}
+
+type gateway struct {
+	engine        *engine.Client
+	limiter       *ratelimit.Limiter
+	allowedOrigin string
+}
+
+func newGateway(cfg gatewayConfig) *gateway {
+	limiter := cfg.Limiter
+	if limiter == nil {
+		limiter = ratelimit.New(ratelimit.DefaultLimit, ratelimit.DefaultWindow)
+	}
+
+	return &gateway{
+		engine:        cfg.Engine,
+		limiter:       limiter,
+		allowedOrigin: strings.TrimSpace(cfg.AllowedOrigin),
+	}
+}
+
+// newMux keeps the original default handler constructor for health checks and
+// tests that do not need custom dependencies.
 func newMux() *http.ServeMux {
+	return newGateway(gatewayConfig{
+		Engine:  engine.NewDefault(),
+		Limiter: ratelimit.New(ratelimit.DefaultLimit, ratelimit.DefaultWindow),
+	}).routes()
+}
+
+func (g *gateway) routes() *http.ServeMux {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /health", handleHealth)
+	mux.HandleFunc("/health", g.handleHealth)
+	mux.HandleFunc("/v1/simulate", g.handleSimulate)
+	mux.HandleFunc("/", g.handleNotFound)
 	return mux
 }
 
-func handleHealth(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
+func (g *gateway) handleNotFound(w http.ResponseWriter, r *http.Request) {
+	g.applyCORS(w, r)
+	writeError(w, http.StatusNotFound, "not_found", "Route not found.")
+}
 
-	if err := json.NewEncoder(w).Encode(healthResponse{
+func (g *gateway) handleHealth(w http.ResponseWriter, r *http.Request) {
+	g.applyCORS(w, r)
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "Only GET is supported for /health.")
+		return
+	}
+
+	engineStatus := "unavailable"
+	if g.engine != nil {
+		ctx, cancel := context.WithTimeout(r.Context(), engineHealthTimeout)
+		defer cancel()
+		if err := g.engine.Health(ctx); err == nil {
+			engineStatus = "ok"
+		}
+	}
+
+	writeJSON(w, http.StatusOK, healthResponse{
 		Service: serviceName,
 		Status:  "ok",
-	}); err != nil {
-		log.Printf("write health response: %v", err)
+		Engine:  engineStatus,
+	})
+}
+
+func (g *gateway) handleSimulate(w http.ResponseWriter, r *http.Request) {
+	corsAllowed := g.applyCORS(w, r)
+
+	if r.Method == http.MethodOptions && corsAllowed {
+		w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+		w.Header().Set("Access-Control-Max-Age", "600")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "Only POST is supported for /v1/simulate.")
+		return
+	}
+
+	decision := g.limiter.Allow(clientKey(r))
+	if !decision.Allowed {
+		retryAfter := int(math.Ceil(decision.RetryAfter.Seconds()))
+		if retryAfter < 1 {
+			retryAfter = 1
+		}
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+		writeError(w, http.StatusTooManyRequests, "rate_limited", "Too many requests; retry later.")
+		return
+	}
+
+	if r.ContentLength > maxRequestBodyBytes {
+		writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "Request body exceeds the 1 MiB limit.")
+		return
+	}
+	if r.Body == nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", "Request body must contain an EvaluateRequest JSON object.")
+		return
+	}
+
+	limitedBody := http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+	body, err := io.ReadAll(limitedBody)
+	if err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "Request body exceeds the 1 MiB limit.")
+			return
+		}
+		writeError(w, http.StatusBadRequest, "invalid_request", "Failed to read request body.")
+		return
+	}
+	if len(body) > maxRequestBodyBytes {
+		writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "Request body exceeds the 1 MiB limit.")
+		return
+	}
+
+	if !isJSONObject(body) {
+		writeError(w, http.StatusBadRequest, "invalid_json", "Request body must be a valid JSON object.")
+		return
+	}
+
+	if g.engine == nil {
+		writeError(w, http.StatusBadGateway, "engine_unavailable", "Engine is unavailable.")
+		return
+	}
+
+	result, err := g.engine.Evaluate(r.Context(), body)
+	if err != nil {
+		writeEngineError(w, err)
+		return
+	}
+
+	writeRawJSON(w, result.StatusCode, result.Body)
+}
+
+func (g *gateway) applyCORS(w http.ResponseWriter, r *http.Request) bool {
+	if g.allowedOrigin == "" {
+		return false
+	}
+
+	if g.allowedOrigin == "*" {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		return true
+	}
+
+	w.Header().Add("Vary", "Origin")
+	if r.Header.Get("Origin") != g.allowedOrigin {
+		return false
+	}
+	w.Header().Set("Access-Control-Allow-Origin", g.allowedOrigin)
+	return true
+}
+
+func clientKey(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err == nil && host != "" {
+		return host
+	}
+	if remote := strings.TrimSpace(r.RemoteAddr); remote != "" {
+		return remote
+	}
+	return "unknown"
+}
+
+// isJSONObject performs a lightweight syntax/type check only. The engine owns
+// full EvaluateRequest schema validation and returns structured JSON errors.
+func isJSONObject(body []byte) bool {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return false
+	}
+	return json.Valid(trimmed)
+}
+
+func writeEngineError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, engine.ErrTimeout):
+		writeError(w, http.StatusGatewayTimeout, "engine_timeout", "Engine request timed out.")
+	case errors.Is(err, engine.ErrResponseTooLarge):
+		writeError(w, http.StatusBadGateway, "engine_response_too_large", "Engine response exceeded the 1 MiB limit.")
+	case errors.Is(err, engine.ErrInvalidResponse):
+		writeError(w, http.StatusBadGateway, "engine_invalid_response", "Engine returned an invalid response.")
+	default:
+		writeError(w, http.StatusBadGateway, "engine_unavailable", "Engine is unavailable.")
 	}
 }
 
-func main() {
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "8080"
+func writeError(w http.ResponseWriter, status int, code, message string) {
+	writeJSON(w, status, errorEnvelope{
+		Error: errorBody{
+			Code:    code,
+			Message: message,
+		},
+	})
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(fallbackErrorJSON))
+		return
+	}
+	writeRawJSON(w, status, body)
+}
+
+func writeRawJSON(w http.ResponseWriter, status int, body []byte) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	if _, err := w.Write(body); err != nil {
+		log.Printf("write response: %v", err)
+	}
+}
+
+func newHTTPServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: serverReadHeaderTime,
+		ReadTimeout:       serverReadTime,
+		WriteTimeout:      serverWriteTime,
+		IdleTimeout:       serverIdleTime,
+		MaxHeaderBytes:    serverMaxHeaderBytes,
+	}
+}
+
+func loadRateLimitConfig() (int, time.Duration, error) {
+	limit := ratelimit.DefaultLimit
+	if raw := strings.TrimSpace(os.Getenv("RATE_LIMIT_REQUESTS")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed <= 0 {
+			return 0, 0, errors.New("invalid RATE_LIMIT_REQUESTS: expected a positive integer")
+		}
+		limit = parsed
 	}
 
-	server := &http.Server{
-		Addr:    ":" + port,
-		Handler: newMux(),
+	window := ratelimit.DefaultWindow
+	if raw := strings.TrimSpace(os.Getenv("RATE_LIMIT_WINDOW")); raw != "" {
+		parsed, err := time.ParseDuration(raw)
+		if err != nil || parsed <= 0 {
+			return 0, 0, errors.New("invalid RATE_LIMIT_WINDOW: expected a positive Go duration such as 60s")
+		}
+		window = parsed
 	}
+
+	return limit, window, nil
+}
+
+func main() {
+	port := strings.TrimSpace(os.Getenv("PORT"))
+	if port == "" {
+		port = defaultPort
+	}
+
+	engineClient, err := engine.NewFromEnv()
+	if err != nil {
+		log.Fatalf("%s: %v", serviceName, err)
+	}
+
+	limit, window, err := loadRateLimitConfig()
+	if err != nil {
+		log.Fatalf("%s: %v", serviceName, err)
+	}
+
+	gw := newGateway(gatewayConfig{
+		Engine:        engineClient,
+		Limiter:       ratelimit.New(limit, window),
+		AllowedOrigin: os.Getenv("ALLOWED_ORIGIN"),
+	})
+	server := newHTTPServer(":"+port, gw.routes())
 
 	log.Printf("%s listening on :%s", serviceName, port)
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		log.Fatal(err)
+		log.Fatalf("%s: server error: %v", serviceName, err)
 	}
 }

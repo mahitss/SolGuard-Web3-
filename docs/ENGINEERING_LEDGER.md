@@ -13,7 +13,8 @@ This ledger records milestone decisions, status, and verification evidence under
 | SG-M001.0 | Workspace Discovery & Baseline Investigation | Approved |
 | SG-M001.1 | Monorepo Scaffold, Git Init & Baseline CI | Complete |
 | SG-M002.1 | Rust Risk-Scoring Engine Core | Complete (merged to `main`) |
-| SG-M002.2 | Engine JSON API & Local Evaluation Server | Complete |
+| SG-M002.2 | Engine JSON API & Local Evaluation Server | Complete (merged to `main`) |
+| SG-M003.1 | Go API Gateway Core & Engine Client | Complete |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 
@@ -119,11 +120,11 @@ This ledger records milestone decisions, status, and verification evidence under
 
 ## SG-M002.2 — Engine JSON API & Local Evaluation Server
 
-**Status:** Complete
+**Status:** Complete (merged to `main`)
 
 **Date:** 2026-12-29
 
-**Branch:** `feat/sg-m002-2-engine-json-api` (created from `main` at `8b1ef7c834dedc7e861ade59f99f2dd7246c26ec`; pushed to `origin` at `https://github.com/mahitss/SolGuard-Web3-`, not merged into `main`, pending approval)
+**Branch:** `feat/sg-m002-2-engine-json-api` (created from `main` at `8b1ef7c834dedc7e861ade59f99f2dd7246c26ec`; pushed to `origin` at `https://github.com/mahitss/SolGuard-Web3-`; fast-forward merged into `main` at `4abb3c2051632f8409da308805515ce2e0d4e469` on 2026-12-29 as the SG-M003.1 prerequisite)
 
 **Prerequisite merge:** `feat/sg-m002-1-rust-risk-engine` was fast-forward merged into `main` (`main` moved from `0047427498563ee4df9632022f8ae296dc98838b` to `8b1ef7c834dedc7e861ade59f99f2dd7246c26ec`) before creating this feature branch.
 
@@ -172,7 +173,76 @@ This ledger records milestone decisions, status, and verification evidence under
 - No raw base64/versioned transaction decoding, `litesvm`, Anchor IDL handling, RPC calls, or live token-account diff extraction yet; `EvaluateRequest.snapshot` must be pre-decoded.
 - No generated OpenAPI/JSON Schema artifact or shared DTO codegen yet; the Rust DTOs and `engine/tests/json_api.rs` are the contract source.
 - The local HTTP server is a loopback development boundary: no TLS, auth, rate limiting, chunked transfer encoding, keep-alive, or graceful shutdown. Requests require `Content-Length`; it is not intended for direct public exposure.
-- SG-M002.2 remains unmerged on its feature branch pending approval. Its code commit `3b7003a` passed hosted CI (`CI` run `52498589071`); later ledger-only commits are documentation updates.
+- SG-M002.2 was approved, fast-forward merged into `main` at `4abb3c2`, and then used as the base for `feat/sg-m003-1-gateway-core`. Its code commit `3b7003a` passed hosted CI (`CI` run `52498589071`); the subsequent ledger-only commit `4abb3c2` was not separately dispatched.
+
+## SG-M003.1 — Go API Gateway Core & Engine Client
+
+**Status:** Complete
+
+**Date:** 2026-12-29
+
+**Branch:** `feat/sg-m003-1-gateway-core` (created from `main` at `4abb3c2051632f8409da308805515ce2e0d4e469`; not merged into `main` and not pushed, per gated milestone instruction)
+
+**Prerequisite merge:** `feat/sg-m002-2-engine-json-api` was fast-forward merged into `main` (`main` moved from `8b1ef7c834dedc7e861ade59f99f2dd7246c26ec` to `4abb3c2051632f8409da308805515ce2e0d4e469`) before creating this feature branch.
+
+**Scope:** Go standard-library-only API gateway inside `gateway/` with a bounded Rust engine HTTP client, per-IP sliding-window rate limiter, `POST /v1/simulate`, hardened health handling, CORS configuration, server timeouts, and tests. `engine/`, `sdk/`, and `web/` were not modified; `gateway/go.mod` gained no dependencies.
+
+**Delivered:**
+
+- `gateway/internal/engine/client.go`: `engine.Client` with `ENGINE_URL` (default `http://127.0.0.1:8080`) and `ENGINE_TIMEOUT` (default `5s`, Go duration, configurable via `engine.New`), explicit `http.Client.Timeout`, context propagation, redirects disabled, `POST /evaluate` with `Content-Type: application/json`, and `Health(ctx)` calling `GET /health`. Responses are read through a `1 MiB + 1` byte `io.LimitReader` cap and must be non-empty valid JSON. Transport errors map to sentinel errors (`ErrUnavailable`, `ErrTimeout`, `ErrResponseTooLarge`, `ErrInvalidResponse`) without exposing raw transport text.
+- `gateway/internal/ratelimit/limiter.go`: thread-safe in-memory sliding-window limiter using `sync.Mutex`, per-key timestamp slices, `Decision{Allowed, Remaining, RetryAfter}`, defaults `60` requests per `60s`, configurable limit/window, lazy pruning, and periodic stale-key sweeping.
+- `gateway/main.go`: routes `GET /health`, `POST /v1/simulate`, and structured `404` fallback. Client key is the direct socket IP (`RemoteAddr` host; `X-Forwarded-For` is not trusted). Server timeouts: `ReadHeaderTimeout 5s`, `ReadTimeout 10s`, `WriteTimeout 15s`, `IdleTimeout 60s`, `MaxHeaderBytes 16 KiB`.
+- `gateway/main_test.go`, `gateway/internal/engine/client_test.go`, `gateway/internal/ratelimit/limiter_test.go`: `httptest.NewServer` mock Rust engine tests for clean `Safe` and `CriticalBlock` reports, engine structured-error passthrough, 1 MiB request boundary and overflow (declared and unknown `Content-Length`), malformed JSON, wrong methods, unreachable engine (`502`), engine timeout (`504`), oversized engine response (`502`), invalid upstream response (`502`), rate limiting (`429` + `Retry-After`), CORS default/configured/preflight behavior, health liveness when engine is down, server timeouts, engine client limits/env config, and concurrent limiter access.
+
+**Gateway configuration:**
+
+| Env var | Default | Meaning |
+| --- | --- | --- |
+| `PORT` | `8080` | Gateway listen port (`:PORT`) |
+| `ENGINE_URL` | `http://127.0.0.1:8080` | Rust engine base URL (must be `http://` or `https://` with host) |
+| `ENGINE_TIMEOUT` | `5s` | Engine call timeout as a positive Go duration (e.g. `5s`, `500ms`) |
+| `RATE_LIMIT_REQUESTS` | `60` | Requests allowed per client key per window |
+| `RATE_LIMIT_WINDOW` | `60s` | Sliding window as a positive Go duration |
+| `ALLOWED_ORIGIN` | empty (CORS disabled) | Exact origin to allow; explicit `*` permits wildcard. No wildcard is emitted unless configured |
+
+**HTTP contract and error codes:**
+
+- `GET /health` always returns `200` JSON `{"service":"solguard-gateway","status":"ok","engine":"ok|unavailable"}`; engine unavailability does not fail gateway liveness. Non-GET returns `405` with `Allow: GET`.
+- `POST /v1/simulate` validates a JSON object body of at most `1,048,576` bytes, applies the per-IP rate limit, forwards the exact payload to `POST /evaluate`, and returns the engine's exact status code and JSON body (`RiskReport` or the engine's structured JSON error) with `Content-Type: application/json` and `Cache-Control: no-store`.
+- Structured gateway errors use `{"error":{"code":"...","message":"..."}}`: `400 invalid_json`, `400 invalid_request`, `404 not_found`, `405 method_not_allowed` (with `Allow`), `413 payload_too_large`, `429 rate_limited` (with `Retry-After` in integer seconds, minimum 1), `502 engine_unavailable`, `502 engine_response_too_large`, `502 engine_invalid_response`, `504 engine_timeout`.
+- `OPTIONS /v1/simulate` preflight returns `204` only when CORS is configured and the `Origin` matches; otherwise it falls through to `405 method_not_allowed`.
+
+**Security controls:**
+
+- Request cap of `1 MiB` enforced with `http.MaxBytesReader`; declared `Content-Length > 1 MiB` is rejected with `413` before reading, and streaming/chunked bodies are capped by `MaxBytesReader`. Exactly `1 MiB` is accepted and forwarded.
+- Engine response cap of `1 MiB` enforced before JSON validation; responses beyond the cap or non-JSON/empty responses become clean `502` errors. Engine transport errors and timeouts become clean `502`/`504` JSON without internal error strings, stack traces, or file paths.
+- Rate limiting is checked before body parsing/engine forwarding; `429` includes `Retry-After` and does not call the engine. `sync.Mutex` protects all limiter state; no data race by construction.
+- JSON validation requires a top-level JSON object (`{...}`) with valid syntax; full `EvaluateRequest` schema validation remains in the Rust engine and its `400` JSON error is forwarded verbatim.
+- HTTP server has explicit read-header, read, write, and idle timeouts plus a 16 KiB header cap to mitigate slowloris connections.
+- CORS headers are not emitted by default; configured origin is echoed only when the request `Origin` exactly matches, with `Vary: Origin`; wildcard only appears when `ALLOWED_ORIGIN=*` is explicitly set.
+- Standard library only: `gateway/go.mod` remains `go 1.27.0` with no `require` block; no Fiber, Chi, PostgreSQL driver, or Dodo SDK.
+
+**Local verification evidence:**
+
+| Check | Working directory | Command | Result |
+| --- | --- | --- | --- |
+| Gateway tests | `gateway/` | `go test -v ./...` | Pass — 3 packages; 37 top-level tests (60 including subtests), 0 failures (`gateway`, `internal/engine`, `internal/ratelimit`) |
+| Race detector attempt | `gateway/` | `go test -race -v ./...` | Unavailable — default `CGO_ENABLED=0` reports `-race requires cgo`; with `CGO_ENABLED=1`, `gcc` fails with `cannot execute 'cc1'` (incomplete C toolchain). Fell back to `go test -v ./...` per milestone rule. |
+| Go static analysis | `gateway/` | `go vet ./...` | Pass — exit 0, no findings |
+| Go build | `gateway/` | `go build ./...` | Pass — exit 0, no output |
+| Scope check | repository root | `git diff --stat main...HEAD` | Only `gateway/` and this ledger changed |
+| Git cleanliness | repository root | `git status` | Clean after milestone commit |
+
+**Remaining limitations / deferred to SG-M003.2:**
+
+- SDK client methods and Web Console integration are not implemented yet; callers currently use raw HTTP against the gateway, and no live browser/UI flow exists.
+- Gateway validates JSON syntax/object shape only; full `EvaluateRequest` schema and all risk rules remain in the Rust engine. Contract tests use an `httptest` mock engine rather than launching the real binary.
+- No raw Solana transaction decoding, `litesvm`, Anchor IDL handling, RPC calls, or live account-diff extraction; `EvaluateRequest.snapshot` must be pre-decoded.
+- Rate limiter state is per-process and in-memory: it resets on restart, is not shared across replicas, and uses direct `RemoteAddr` IP (ignores `X-Forwarded-For`/proxy headers). A reverse proxy deployment would require trusted-client-IP and shared-store hardening in a later milestone.
+- No authentication/API keys, TLS termination, metrics, request IDs, structured access logs, graceful shutdown, or persistence in the gateway yet; it is intended for local/trusted deployment behind a front proxy.
+- No CORS credentials/cookies (`Access-Control-Allow-Credentials` is not set) and only a single exact `ALLOWED_ORIGIN` value is supported (or explicit `*`).
+- Race detector evidence is not available locally because the CGO C compiler is incomplete; mutex-protected concurrent limiter behavior is covered by a concurrency test run without `-race`. Hosted CI currently runs `go test -v ./...` without `-race`.
+- SG-M003.1 remains unmerged on `feat/sg-m003-1-gateway-core` and was not pushed to `origin` per milestone instruction.
 
 ## Update protocol
 
