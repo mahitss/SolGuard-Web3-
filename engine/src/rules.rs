@@ -1,0 +1,307 @@
+//! Deterministic threat rules for SolGuard risk evaluation.
+//!
+//! # Scoring contract
+//!
+//! * Rules always run in the order listed below, and findings are emitted in
+//!   that same order.
+//! * Each rule contributes **at most one** [`RiskFinding`] per evaluation.
+//!   Repeated matches for the same rule are collapsed into that finding's
+//!   evidence, and the rule's score impact is applied exactly once.
+//! * The total score is the saturating sum of finding impacts, capped at
+//!   [`MAX_RISK_SCORE`] (100).
+//! * Optional decoded fields that are absent are treated as incomplete
+//!   evidence and skipped rather than guessed. No arithmetic here can overflow
+//!   or panic on malformed input.
+
+use crate::types::{RiskFinding, RiskReport, RiskSeverity, SimulationSnapshot};
+
+/// Maximum risk score emitted by [`evaluate_risk`].
+pub const MAX_RISK_SCORE: u8 = 100;
+
+/// Rule ID for an unauthorized `SetAuthority` transfer.
+pub const RULE_SET_AUTHORITY_UNAUTHORIZED: &str = "SET_AUTHORITY_UNAUTHORIZED";
+/// Score impact for [`RULE_SET_AUTHORITY_UNAUTHORIZED`].
+pub const SET_AUTHORITY_UNAUTHORIZED_IMPACT: u8 = 80;
+
+/// Rule ID for a near-unlimited token approval.
+pub const RULE_UNLIMITED_TOKEN_APPROVE: &str = "UNLIMITED_TOKEN_APPROVE";
+/// Score impact for [`RULE_UNLIMITED_TOKEN_APPROVE`].
+pub const UNLIMITED_TOKEN_APPROVE_IMPACT: u8 = 65;
+
+/// Rule ID for a near-total SOL drain.
+pub const RULE_FULL_SOL_DRAIN: &str = "FULL_SOL_DRAIN";
+/// Score impact for [`RULE_FULL_SOL_DRAIN`].
+pub const FULL_SOL_DRAIN_IMPACT: u8 = 70;
+
+/// Rule ID for an unallowlisted nested CPI target.
+pub const RULE_UNKNOWN_PROGRAM_CPI: &str = "UNKNOWN_PROGRAM_CPI";
+/// Score impact for [`RULE_UNKNOWN_PROGRAM_CPI`].
+pub const UNKNOWN_PROGRAM_CPI_IMPACT: u8 = 35;
+
+/// Rule ID for rent swept from multiple closed token accounts.
+pub const RULE_CLOSE_ACCOUNT_SWEEP: &str = "CLOSE_ACCOUNT_SWEEP";
+/// Score impact for [`RULE_CLOSE_ACCOUNT_SWEEP`].
+pub const CLOSE_ACCOUNT_SWEEP_IMPACT: u8 = 40;
+
+/// Approval amounts at or above this threshold are treated as effectively
+/// unlimited (`u64::MAX / 2`, inclusive).
+pub const UNLIMITED_APPROVAL_THRESHOLD: u64 = u64::MAX / 2;
+
+/// Evaluates all deterministic risk rules against a decoded simulation
+/// snapshot.
+///
+/// `allowlist` contains trusted non-signer addresses: new authorities for
+/// `SetAuthority`, spenders for `Approve`/`ApproveChecked`, and program IDs for
+/// nested CPI calls. The signer is always trusted as its own counterparty.
+///
+/// Findings are returned in this fixed order:
+///
+/// 1. [`RULE_SET_AUTHORITY_UNAUTHORIZED`] (`+80`)
+/// 2. [`RULE_UNLIMITED_TOKEN_APPROVE`] (`+65`)
+/// 3. [`RULE_FULL_SOL_DRAIN`] (`+70`)
+/// 4. [`RULE_UNKNOWN_PROGRAM_CPI`] (`+35`)
+/// 5. [`RULE_CLOSE_ACCOUNT_SWEEP`] (`+40`)
+///
+/// Each rule is scored at most once per call. A finding's `reason` aggregates
+/// every distinct piece of evidence matched by that rule.
+#[must_use]
+pub fn evaluate_risk(snapshot: &SimulationSnapshot, allowlist: &[&str]) -> RiskReport {
+    let mut findings = Vec::with_capacity(5);
+
+    if let Some(finding) = evaluate_set_authority(snapshot, allowlist) {
+        findings.push(finding);
+    }
+    if let Some(finding) = evaluate_unlimited_approve(snapshot, allowlist) {
+        findings.push(finding);
+    }
+    if let Some(finding) = evaluate_full_sol_drain(snapshot) {
+        findings.push(finding);
+    }
+    if let Some(finding) = evaluate_unknown_program_cpi(snapshot, allowlist) {
+        findings.push(finding);
+    }
+    if let Some(finding) = evaluate_close_account_sweep(snapshot) {
+        findings.push(finding);
+    }
+
+    let score = findings.iter().fold(0u8, |total, finding| {
+        total
+            .saturating_add(finding.score_impact)
+            .min(MAX_RISK_SCORE)
+    });
+
+    RiskReport {
+        score,
+        severity: RiskSeverity::from_score(score),
+        findings,
+    }
+}
+
+fn is_verified(counterparty: &str, signer: &str, allowlist: &[&str]) -> bool {
+    counterparty == signer || allowlist.contains(&counterparty)
+}
+
+fn push_unique(items: &mut Vec<String>, value: String) {
+    if !items.contains(&value) {
+        items.push(value);
+    }
+}
+
+/// Flags `SetAuthority` instructions that transfer mint, freeze, or account
+/// ownership authority to an address that is neither the signer nor
+/// allowlisted.
+fn evaluate_set_authority(
+    snapshot: &SimulationSnapshot,
+    allowlist: &[&str],
+) -> Option<RiskFinding> {
+    let mut evidence = Vec::new();
+
+    for instruction in &snapshot.instructions {
+        if instruction.instruction_name != "SetAuthority" {
+            continue;
+        }
+
+        let Some(authority_type) = instruction.authority_type else {
+            continue;
+        };
+        let Some(target) = instruction.authority_target.as_deref() else {
+            continue;
+        };
+
+        if is_verified(target, &snapshot.signer_pubkey, allowlist) {
+            continue;
+        }
+
+        push_unique(
+            &mut evidence,
+            format!("{} -> {target}", authority_type.as_str()),
+        );
+    }
+
+    if evidence.is_empty() {
+        return None;
+    }
+
+    Some(RiskFinding {
+        rule_id: RULE_SET_AUTHORITY_UNAUTHORIZED,
+        title: "Unauthorized SetAuthority transfer",
+        score_impact: SET_AUTHORITY_UNAUTHORIZED_IMPACT,
+        reason: format!(
+            "SetAuthority transfers authority to a non-signer address outside the allowlist: {}.",
+            evidence.join("; ")
+        ),
+    })
+}
+
+/// Flags `Approve` and `ApproveChecked` instructions delegating at least
+/// [`UNLIMITED_APPROVAL_THRESHOLD`] tokens to an unverified spender.
+fn evaluate_unlimited_approve(
+    snapshot: &SimulationSnapshot,
+    allowlist: &[&str],
+) -> Option<RiskFinding> {
+    let mut evidence = Vec::new();
+
+    for instruction in &snapshot.instructions {
+        if !matches!(
+            instruction.instruction_name.as_str(),
+            "Approve" | "ApproveChecked"
+        ) {
+            continue;
+        }
+
+        let Some(amount) = instruction.delegate_amount else {
+            continue;
+        };
+        if amount < UNLIMITED_APPROVAL_THRESHOLD {
+            continue;
+        }
+
+        let Some(spender) = instruction.spender.as_deref() else {
+            continue;
+        };
+        if is_verified(spender, &snapshot.signer_pubkey, allowlist) {
+            continue;
+        }
+
+        push_unique(
+            &mut evidence,
+            format!(
+                "{} approved for {amount} to {spender}",
+                instruction.instruction_name
+            ),
+        );
+    }
+
+    if evidence.is_empty() {
+        return None;
+    }
+
+    Some(RiskFinding {
+        rule_id: RULE_UNLIMITED_TOKEN_APPROVE,
+        title: "Near-unlimited token approval",
+        score_impact: UNLIMITED_TOKEN_APPROVE_IMPACT,
+        reason: format!(
+            "Near-unlimited delegation (at least {UNLIMITED_APPROVAL_THRESHOLD}) to a non-signer spender outside the allowlist: {}.",
+            evidence.join("; ")
+        ),
+    })
+}
+
+/// Flags a SOL balance drop strictly greater than 90% when there is no
+/// incoming asset swap. Uses exact `u128` integer arithmetic, so a drop of
+/// exactly 90% does not trigger the rule.
+fn evaluate_full_sol_drain(snapshot: &SimulationSnapshot) -> Option<RiskFinding> {
+    if snapshot.pre_sol_lamports == 0 || snapshot.has_incoming_asset_swap {
+        return None;
+    }
+
+    let pre = u128::from(snapshot.pre_sol_lamports);
+    let post = u128::from(snapshot.post_sol_lamports);
+
+    if post >= pre {
+        return None;
+    }
+
+    let drop = pre - post;
+
+    // drop / pre > 90 / 100, evaluated without division or floating point.
+    // Both products are at most u64::MAX * 100 and therefore fit in u128.
+    if drop * 100 <= pre * 90 {
+        return None;
+    }
+
+    Some(RiskFinding {
+        rule_id: RULE_FULL_SOL_DRAIN,
+        title: "Severe SOL drain",
+        score_impact: FULL_SOL_DRAIN_IMPACT,
+        reason: format!(
+            "Post-simulation SOL fell by {drop} lamports from {pre} lamports (more than 90%) without an incoming asset swap."
+        ),
+    })
+}
+
+/// Flags nested CPI calls whose program ID is not present in the allowlist.
+fn evaluate_unknown_program_cpi(
+    snapshot: &SimulationSnapshot,
+    allowlist: &[&str],
+) -> Option<RiskFinding> {
+    let mut unknown_programs = Vec::new();
+
+    for cpi in &snapshot.cpi_calls {
+        if allowlist.contains(&cpi.program_id.as_str()) {
+            continue;
+        }
+        push_unique(&mut unknown_programs, cpi.program_id.clone());
+    }
+
+    if unknown_programs.is_empty() {
+        return None;
+    }
+
+    Some(RiskFinding {
+        rule_id: RULE_UNKNOWN_PROGRAM_CPI,
+        title: "Unknown program CPI",
+        score_impact: UNKNOWN_PROGRAM_CPI_IMPACT,
+        reason: format!(
+            "Nested CPI calls target program ID(s) outside the allowlist: {}.",
+            unknown_programs.join(", ")
+        ),
+    })
+}
+
+/// Flags at least two closed token accounts when any of them routes rent
+/// lamports to a destination other than the signer.
+fn evaluate_close_account_sweep(snapshot: &SimulationSnapshot) -> Option<RiskFinding> {
+    let closed_count = snapshot.closed_token_accounts.len();
+    if closed_count < 2 {
+        return None;
+    }
+
+    let mut non_signer_accounts: usize = 0;
+    let mut non_signer_rent: u128 = 0;
+    let mut non_signer_destinations = Vec::new();
+
+    for account in &snapshot.closed_token_accounts {
+        if account.destination == snapshot.signer_pubkey {
+            continue;
+        }
+
+        non_signer_accounts += 1;
+        non_signer_rent += u128::from(account.rent_lamports);
+        push_unique(&mut non_signer_destinations, account.destination.clone());
+    }
+
+    if non_signer_accounts == 0 {
+        return None;
+    }
+
+    Some(RiskFinding {
+        rule_id: RULE_CLOSE_ACCOUNT_SWEEP,
+        title: "Closed-account rent sweep",
+        score_impact: CLOSE_ACCOUNT_SWEEP_IMPACT,
+        reason: format!(
+            "{closed_count} token accounts were closed; {non_signer_accounts} routed {non_signer_rent} rent lamports to non-signer destination(s) outside the signer: {}.",
+            non_signer_destinations.join(", ")
+        ),
+    })
+}

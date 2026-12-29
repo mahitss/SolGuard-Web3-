@@ -1,8 +1,24 @@
 //! Core simulation and risk-scoring engine for SolGuard.
 //!
-//! SG-M001.1 intentionally contains only a health/version placeholder.
-//! Transaction simulation, analysis, and scoring are deferred to later
+//! SG-M002.1 provides the deterministic risk-evaluation model and five threat
+//! rules over decoded [`SimulationSnapshot`] values. Raw Solana transaction
+//! decoding, simulation, and RPC integration remain deferred to later
 //! milestones.
+
+pub mod rules;
+pub mod types;
+
+pub use rules::{
+    CLOSE_ACCOUNT_SWEEP_IMPACT, FULL_SOL_DRAIN_IMPACT, MAX_RISK_SCORE, RULE_CLOSE_ACCOUNT_SWEEP,
+    RULE_FULL_SOL_DRAIN, RULE_SET_AUTHORITY_UNAUTHORIZED, RULE_UNKNOWN_PROGRAM_CPI,
+    RULE_UNLIMITED_TOKEN_APPROVE, SET_AUTHORITY_UNAUTHORIZED_IMPACT,
+    UNKNOWN_PROGRAM_CPI_IMPACT, UNLIMITED_APPROVAL_THRESHOLD, UNLIMITED_TOKEN_APPROVE_IMPACT,
+    evaluate_risk,
+};
+pub use types::{
+    AuthorityType, ClosedAccount, CpiCall, InstructionSummary, RiskFinding, RiskReport,
+    RiskSeverity, SimulationSnapshot,
+};
 
 /// Service identifier returned by the engine health placeholder.
 pub const SERVICE_NAME: &str = "solguard-engine";
@@ -20,8 +36,8 @@ pub struct EngineHealth {
 
 /// Returns the placeholder health and version information.
 ///
-/// This is a static scaffold readiness check only; it does not report
-/// simulation or risk-scoring capabilities.
+/// This is a static readiness check only; it does not report simulation or
+/// risk-scoring capabilities.
 #[must_use]
 pub fn health() -> EngineHealth {
     EngineHealth {
