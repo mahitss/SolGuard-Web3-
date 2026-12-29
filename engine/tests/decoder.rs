@@ -2,7 +2,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use solguard_engine::{
     AuthorityType, DecodeError, MAX_BASE64_INPUT_LEN, RiskSeverity, UNLIMITED_APPROVAL_THRESHOLD,
-    decode_base64_transaction, encode_pubkey, evaluate_risk,
+    decode_base64_transaction, decode_transaction_bytes, encode_pubkey, evaluate_risk,
 };
 
 const TOKEN_PROGRAM_BYTES: [u8; 32] = [
@@ -361,14 +361,23 @@ fn compact_u16_overflow_in_message_is_rejected() {
 }
 
 #[test]
-fn unsupported_versioned_message_is_rejected() {
-    for version_byte in [0x80u8, 0x81] {
+fn unsupported_versioned_messages_are_rejected() {
+    for (version_byte, version) in [(0x81u8, 1u8), (0x82, 2), (0xff, 127)] {
         let mut bytes = vec![1u8];
         bytes.extend_from_slice(&[0u8; 64]);
         bytes.push(version_byte);
         let error = assert_decode_error(&STANDARD.encode(bytes), "unsupported_version");
         assert!(error.message().to_lowercase().contains("versioned"));
+        assert!(error.message().contains(&format!("v{version}")));
     }
+}
+
+#[test]
+fn v0_prefix_without_header_is_truncated() {
+    let mut bytes = vec![1u8];
+    bytes.extend_from_slice(&[0u8; 64]);
+    bytes.push(0x80);
+    assert_decode_error(&STANDARD.encode(bytes), "transaction_truncated");
 }
 
 #[test]
@@ -467,4 +476,306 @@ fn oversized_base64_input_is_rejected_before_decoding() {
     let oversized = "A".repeat(MAX_BASE64_INPUT_LEN + 1);
     let error = assert_decode_error(&oversized, "input_too_large");
     assert!(error.message().contains(&MAX_BASE64_INPUT_LEN.to_string()));
+}
+
+struct LookupTable {
+    key: [u8; 32],
+    writable_indexes: Vec<u8>,
+    readonly_indexes: Vec<u8>,
+}
+
+fn wire_v0_transaction(
+    keys: &[[u8; 32]],
+    required_signatures: u8,
+    readonly_signed: u8,
+    readonly_unsigned: u8,
+    instructions: &[Ix],
+    lookups: &[LookupTable],
+) -> Vec<u8> {
+    let mut out = Vec::new();
+    push_compact_u16(&mut out, u16::from(required_signatures));
+    for _ in 0..required_signatures {
+        out.extend_from_slice(&[0u8; 64]);
+    }
+    out.push(0x80);
+    out.push(required_signatures);
+    out.push(readonly_signed);
+    out.push(readonly_unsigned);
+    push_compact_u16(
+        &mut out,
+        u16::try_from(keys.len()).expect("account key count fits in u16"),
+    );
+    for account_key in keys {
+        out.extend_from_slice(account_key);
+    }
+    out.extend_from_slice(&[0u8; 32]);
+    push_compact_u16(
+        &mut out,
+        u16::try_from(instructions.len()).expect("instruction count fits in u16"),
+    );
+    for instruction in instructions {
+        out.push(instruction.program);
+        push_compact_u16(
+            &mut out,
+            u16::try_from(instruction.accounts.len()).expect("account count fits in u16"),
+        );
+        out.extend_from_slice(&instruction.accounts);
+        push_compact_u16(
+            &mut out,
+            u16::try_from(instruction.data.len()).expect("data length fits in u16"),
+        );
+        out.extend_from_slice(&instruction.data);
+    }
+    push_compact_u16(
+        &mut out,
+        u16::try_from(lookups.len()).expect("lookup table count fits in u16"),
+    );
+    for lookup in lookups {
+        out.extend_from_slice(&lookup.key);
+        push_compact_u16(
+            &mut out,
+            u16::try_from(lookup.writable_indexes.len()).expect("writable count fits in u16"),
+        );
+        out.extend_from_slice(&lookup.writable_indexes);
+        push_compact_u16(
+            &mut out,
+            u16::try_from(lookup.readonly_indexes.len()).expect("readonly count fits in u16"),
+        );
+        out.extend_from_slice(&lookup.readonly_indexes);
+    }
+    out
+}
+
+fn encoded_v0_transaction(
+    keys: &[[u8; 32]],
+    required_signatures: u8,
+    readonly_signed: u8,
+    readonly_unsigned: u8,
+    instructions: &[Ix],
+    lookups: &[LookupTable],
+) -> String {
+    STANDARD.encode(wire_v0_transaction(
+        keys,
+        required_signatures,
+        readonly_signed,
+        readonly_unsigned,
+        instructions,
+        lookups,
+    ))
+}
+
+#[test]
+fn empty_v0_transaction_with_unused_lookup_table_is_safe() {
+    let signer = key(1);
+    let lookups = [LookupTable {
+        key: key(9),
+        writable_indexes: vec![0, 1],
+        readonly_indexes: vec![2],
+    }];
+
+    let snapshot = decode_base64_transaction(&encoded_v0_transaction(
+        &[signer], 1, 0, 0, &[], &lookups,
+    ))
+    .expect("decode v0 transaction with unused lookup table");
+    assert_eq!(snapshot.signer_pubkey, encode_pubkey(&signer));
+    assert!(snapshot.instructions.is_empty());
+    assert!(snapshot.closed_token_accounts.is_empty());
+
+    let report = evaluate_risk(&snapshot, &[]);
+    assert_eq!(report.score, 0);
+    assert_eq!(report.severity, RiskSeverity::Safe);
+    assert!(report.findings.is_empty());
+}
+
+#[test]
+fn v0_spl_transfer_with_static_keys_is_safe() {
+    let signer = key(1);
+    let source = key(2);
+    let destination = key(3);
+    let keys = [signer, source, destination, TOKEN_PROGRAM_BYTES];
+    let mut data = vec![3u8];
+    data.extend_from_slice(&5_000u64.to_le_bytes());
+    let instructions = [Ix {
+        program: 3,
+        accounts: vec![1, 2, 0],
+        data,
+    }];
+    let lookups = [LookupTable {
+        key: key(9),
+        writable_indexes: vec![0],
+        readonly_indexes: Vec::new(),
+    }];
+
+    let snapshot = decode_base64_transaction(&encoded_v0_transaction(
+        &keys,
+        1,
+        0,
+        1,
+        &instructions,
+        &lookups,
+    ))
+    .expect("decode v0 SPL transfer");
+    assert_eq!(snapshot.signer_pubkey, encode_pubkey(&signer));
+    assert_eq!(snapshot.instructions.len(), 1);
+    assert_eq!(snapshot.instructions[0].instruction_name, "Transfer");
+    assert_eq!(
+        snapshot.instructions[0].destination.as_deref(),
+        Some(encode_pubkey(&destination).as_str())
+    );
+
+    let report = evaluate_risk(&snapshot, &[]);
+    assert_eq!(report.score, 0);
+    assert_eq!(report.severity, RiskSeverity::Safe);
+}
+
+#[test]
+fn v0_set_authority_to_attacker_is_critical_block() {
+    let signer = key(1);
+    let token_account = key(2);
+    let attacker = key(3);
+    let keys = [signer, token_account, attacker, TOKEN_PROGRAM_BYTES];
+    let mut data = vec![6u8, 0u8];
+    data.extend_from_slice(&1u32.to_le_bytes());
+    data.extend_from_slice(&attacker);
+    let instructions = [Ix {
+        program: 3,
+        accounts: vec![1, 0, 2],
+        data,
+    }];
+    let lookups = [LookupTable {
+        key: key(9),
+        writable_indexes: vec![0, 1],
+        readonly_indexes: vec![2, 3],
+    }];
+
+    let snapshot = decode_base64_transaction(&encoded_v0_transaction(
+        &keys,
+        1,
+        0,
+        2,
+        &instructions,
+        &lookups,
+    ))
+    .expect("decode v0 SetAuthority");
+    assert_eq!(snapshot.instructions.len(), 1);
+    assert_eq!(snapshot.instructions[0].instruction_name, "SetAuthority");
+
+    let report = evaluate_risk(&snapshot, &[]);
+    assert_eq!(report.score, 80);
+    assert_eq!(report.severity, RiskSeverity::CriticalBlock);
+    assert_eq!(report.findings[0].rule_id, "SET_AUTHORITY_UNAUTHORIZED");
+}
+
+#[test]
+fn v0_account_reference_beyond_static_keys_returns_unresolved_lookup_account() {
+    let signer = key(1);
+    let keys = [signer, TOKEN_PROGRAM_BYTES];
+
+    let lookups = [LookupTable {
+        key: key(9),
+        writable_indexes: vec![0],
+        readonly_indexes: vec![1],
+    }];
+    let instructions = [Ix {
+        program: 1,
+        accounts: vec![0, 2],
+        data: vec![9],
+    }];
+    let error = assert_decode_error(
+        &encoded_v0_transaction(&keys, 1, 0, 1, &instructions, &lookups),
+        "unresolved_lookup_account",
+    );
+    assert!(error.message().contains("lookup"));
+    assert!(error.message().contains("index 2"));
+    assert!(error.message().contains("2 lookup account(s) declared"));
+
+    let error_without_tables = assert_decode_error(
+        &encoded_v0_transaction(&keys, 1, 0, 1, &instructions, &[]),
+        "unresolved_lookup_account",
+    );
+    assert!(error_without_tables.message().contains("0 lookup account(s)"));
+}
+
+#[test]
+fn v0_program_reference_beyond_static_keys_returns_unresolved_lookup_account() {
+    let signer = key(1);
+    let lookups = [LookupTable {
+        key: key(9),
+        writable_indexes: vec![0],
+        readonly_indexes: Vec::new(),
+    }];
+    let instructions = [Ix {
+        program: 1,
+        accounts: vec![0],
+        data: Vec::new(),
+    }];
+
+    let error = assert_decode_error(
+        &encoded_v0_transaction(&[signer], 1, 0, 0, &instructions, &lookups),
+        "unresolved_lookup_account",
+    );
+    assert!(error.message().contains("program"));
+    assert!(error.message().contains("index 1"));
+}
+
+#[test]
+fn v0_invalid_header_counts_are_rejected() {
+    let signer = key(1);
+    assert_decode_error(
+        &encoded_v0_transaction(&[signer], 1, 1, 1, &[], &[]),
+        "invalid_header",
+    );
+
+    let mut bytes = vec![1u8];
+    bytes.extend_from_slice(&[0u8; 64]);
+    bytes.extend_from_slice(&[0x80, 2, 0, 0]);
+    assert_decode_error(&STANDARD.encode(bytes), "invalid_header");
+}
+
+#[test]
+fn v0_trailing_and_truncated_sections_are_rejected_without_panicking() {
+    let signer = key(1);
+    let keys = [signer, TOKEN_PROGRAM_BYTES];
+    let instructions = [Ix {
+        program: 1,
+        accounts: vec![0, 1],
+        data: vec![9],
+    }];
+    let lookups = [LookupTable {
+        key: key(9),
+        writable_indexes: vec![0, 1],
+        readonly_indexes: vec![2],
+    }];
+    let wire = wire_v0_transaction(&keys, 1, 0, 1, &instructions, &lookups);
+
+    let mut with_trailing = wire.clone();
+    with_trailing.push(0);
+    assert_decode_error(&STANDARD.encode(with_trailing), "trailing_bytes");
+
+    for prefix_len in 0..wire.len() {
+        let result = decode_transaction_bytes(&wire[..prefix_len]);
+        assert!(
+            result.is_err(),
+            "truncated v0 prefix of {prefix_len} byte(s) unexpectedly decoded"
+        );
+        let error = result.expect_err("truncated v0 prefix must be an error");
+        assert!(!error.code().is_empty());
+        assert!(!error.message().is_empty());
+    }
+}
+
+#[test]
+fn v0_lookup_section_compact_u16_overflow_is_rejected() {
+    let signer = key(1);
+    let mut bytes = wire_v0_transaction(&[signer], 1, 0, 0, &[], &[]);
+    bytes.pop();
+    bytes.extend_from_slice(&[0xff, 0xff, 0xff]);
+    assert_decode_error(&STANDARD.encode(bytes), "invalid_compact_u16");
+
+    let mut bytes = wire_v0_transaction(&[signer], 1, 0, 0, &[], &[]);
+    bytes.pop();
+    bytes.push(1);
+    bytes.extend_from_slice(&key(9));
+    bytes.extend_from_slice(&[0xff, 0xff, 0xff]);
+    assert_decode_error(&STANDARD.encode(bytes), "invalid_compact_u16");
 }

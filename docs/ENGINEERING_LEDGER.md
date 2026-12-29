@@ -20,7 +20,8 @@ This ledger records milestone decisions, status, and verification evidence under
 | SG-M004.2 | End-to-End Base64 Decode Wiring (Gateway, SDK, Web) | Complete (merged to `main`) |
 | SG-M005.1 | Merge SG-M004.2, API Key Auth, Request Logging & Docker Packaging | Complete (merged to `main`) |
 | SG-M005.2 | Merge SG-M005.1, Optional Client X-API-Key Support & Pre-Release Freeze | Complete (merged to `main`, tagged `v0.1.0-rc1`) |
-| SG-M006.1 | Free-Tier Render Blueprint & Vercel Deployment Runbook | Complete (on `feat/sg-m006-1-deploy-manifests`, not merged) |
+| SG-M006.1 | Free-Tier Render Blueprint & Vercel Deployment Runbook | Complete (merged into local `main` at `f995f4d`) |
+| SG-M006.2 | v0 Decoder & Shared Engine Token (`ENGINE_AUTH_TOKEN` / `X-Engine-Token`) | Complete (committed on `feat/sg-m006-2-v0-and-engine-auth`, not merged, not pushed) |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 
@@ -642,6 +643,76 @@ This ledger records milestone decisions, status, and verification evidence under
 - The gateway rate limiter keys on the TCP peer address (`RemoteAddr`), which behind Render's proxy is shared across visitors; rate limiting remains in-memory per instance and resets on restart/spin-down.
 - Dodo Payments test-mode integration and the live URL smoke test remain outstanding for SG-M006.2 and the final EOS v1.0 release certification.
 - SG-M006.1 is committed only on `feat/sg-m006-1-deploy-manifests` and has not been merged or pushed.
+
+## SG-M006.2 — v0 Decoder & Shared Engine Token (`ENGINE_AUTH_TOKEN` / `X-Engine-Token`)
+
+**Status:** Complete (committed on `feat/sg-m006-2-v0-and-engine-auth`, not merged, not pushed)
+
+**Date:** 2026-12-29
+
+**Branch:** `feat/sg-m006-2-v0-and-engine-auth` created from `main` at `f995f4d` (after fast-forward merging SG-M006.1 `feat/sg-m006-1-deploy-manifests` into local `main`).
+
+**Scope:** `engine/src/decoder.rs`, `engine/src/lib.rs`, `engine/src/main.rs`, `engine/tests/decoder.rs`, `engine/tests/json_api.rs`, `gateway/internal/engine/client.go`, `gateway/internal/engine/client_test.go`, `gateway/main_test.go`, `render.yaml`, `docker-compose.yml`, `.env.example`, `docs/DEPLOYMENT.md`, `README.md`, and this ledger. No files under `sdk/` or `web/` were modified. No new Rust crates or Go modules were added.
+
+**Delivered — Versioned v0 decoder (`engine/src/decoder.rs`, `engine/tests/decoder.rs`):**
+
+- When the first message byte has its high bit set (`0x80`), version byte is `byte & 0x7f`. `byte == 0x80` parses versioned v0 format; `byte != 0x80` (v1 through v127) returns `unsupported_version` reporting the version number.
+- v0 wire format: 3-byte message header (compact-u16 signature count parsed first), compact-u16 static account key count + 32-byte keys, 32-byte recent blockhash, compiled instructions (compact-u16 program index `u8`, compact-u16 account-index count + indexes, compact-u16 data length + bytes), then Address Lookup Table section (compact-u16 table count; per table: 32-byte table key, compact-u16 writable-index count + indexes, compact-u16 readonly-index count + indexes).
+- Instructions referencing static account keys are decoded normally: SPL Transfer (tag 3), Approve (4), SetAuthority (6), CloseAccount (9), TransferChecked (12), ApproveChecked (13), and System Transfer (tag 2).
+- Strict bounds checks on every slice, compact-u16, and index via a bounds-checked `Cursor` (`slice::get`, `checked_add`, fallible `try_from`). No `unsafe`, `unwrap`, `expect`, or `panic!` in `engine/src`.
+- A compiled instruction (program index or account index) beyond `static_account_keys` — i.e. into an unloaded Address Lookup Table — returns `unresolved_lookup_account` (code `unresolved_lookup_account`, message naming role/index/static count/declared lookup count) instead of guessing or panicking. Table contents are never loaded because they are not present in wire bytes.
+
+**Delivered — Optional shared engine token (`engine/src/main.rs`, `gateway/internal/engine/client.go`):**
+
+- Engine reads `ENGINE_AUTH_TOKEN` from the environment. When unset or empty, auth is disabled for local development. When set, `POST /evaluate` and `POST /decode-evaluate` require `X-Engine-Token` matching via a custom constant-time slice comparison (no short-circuit on mismatch or length difference; length inequality contributes to the final mask). `GET /health` remains unauthenticated.
+- Missing or invalid token returns `401 Unauthorized` with structured JSON `{"error":{"code":"unauthorized","message":"Missing or invalid engine token."}}` before the request body is read, without echoing either token.
+- Gateway `NewFromEnv` reads `ENGINE_AUTH_TOKEN`; attaches `X-Engine-Token` on POST `/evaluate` and POST `/decode-evaluate` only when non-empty; never attaches it to `GET /health`; never logs it or includes it in errors.
+- Neither service logs `ENGINE_AUTH_TOKEN` or `X-Engine-Token` (gateway request log schema stays exactly `method, path, status, duration_ms, request_id`).
+
+**Delivered — Manifests and docs:**
+
+- `render.yaml`: added `ENGINE_AUTH_TOKEN` (`sync: false`) to both `solguard-engine` and `solguard-gateway`. Render schema validation: 0 errors.
+- `docker-compose.yml`: optional `ENGINE_AUTH_TOKEN: "${ENGINE_AUTH_TOKEN:-}"` pass-through on both engine and gateway services.
+- `.env.example`: commented `ENGINE_AUTH_TOKEN` placeholder (never a real value).
+- `docs/DEPLOYMENT.md`: engine auth flow, env var tables for both services, Rotation instructions, smoke tests including direct-engine `X-Engine-Token` check, and security checklist updates.
+- `README.md`: one-line component/table updates reflecting v0 decoding and engine auth; no semantic behavior change.
+
+**Tests added:**
+
+- Engine `decoder.rs`: 9 new v0 tests (unused lookup table safe, SPL transfer static keys, SetAuthority critical block, account/program reference beyond static keys → `unresolved_lookup_account`, invalid header counts, trailing/truncated sections without panicking, compact-u16 overflow in lookup section, prefix-without-header truncated, unsupported versions report version number).
+- Engine `json_api.rs`: 2 new HTTP auth tests (configured token required on POST routes, 401 JSON body, no token leakage; disabled when token empty).
+- Gateway `client_test.go`: 3 new engine-token tests (`NewFromEnv` sends token on POSTs only / never on health, empty token sends no header, token not leaked in errors).
+- Gateway `main_test.go`: 1 new request-log test confirming `X-Engine-Token` and token value never appear in gateway access logs.
+
+**Verification evidence:**
+
+| Check | Working directory | Command | Result |
+| --- | --- | --- | --- |
+| Engine tests | `engine/` | `cargo test --locked --all-targets` | Pass — 75 tests (lib 2, decoder 29, json_api 15, risk_engine 27), 0 failed, exit 0 |
+| Engine check | `engine/` | `cargo check --locked --all-targets` | Pass — exit 0 |
+| Gateway tests | `gateway/` | `go test -count=1 -v ./...` | Pass — 4 packages, all tests pass |
+| Gateway static analysis | `gateway/` | `go vet ./...` | Pass — exit 0, no output |
+| Forbidden construct scan | repository root | PowerShell `Select-String` over `engine/src/*.rs` for `unsafe`, `.unwrap(`, `.expect(`, `panic!`, `unreachable!`, `todo!`, `unimplemented!` | Pass — no matches |
+| Render schema validation | repository root | Python `jsonschema.Draft202012Validator` against `https://render.com/schema/render.yaml.json` | Pass — 0 validation errors; 2 services, both `ENGINE_AUTH_TOKEN` `sync: false` |
+| Compose config | repository root | `docker compose config` | Pass — exit 0; engine and gateway receive optional `ENGINE_AUTH_TOKEN` pass-through |
+| Scope check | repository root | `git diff --name-only main...HEAD` | Pass — no changes under `sdk/` or `web/` |
+| Git cleanliness | repository root | `git status` | Clean after commit |
+
+**Security checks:**
+
+- No real `ENGINE_AUTH_TOKEN` values, API keys, SHA-256 digests, or credentials are committed to any tracked file; `.env.example` and `render.yaml` use placeholders/`sync: false`.
+- Constant-time token comparison in Rust std library only (no new crates); gateway uses only standard library.
+- Documented that `ENGINE_AUTH_TOKEN` is a static shared secret with no per-caller identity; on Render Free the engine remains public and the token protects POST routes only.
+- `ENGINE_AUTH_TOKEN`/`X-Engine-Token` are absent from gateway access logs and engine stderr/stdout.
+
+**Known limitations / remaining (for SG-M007.1):**
+
+- **Live RPC / `litesvm` balance diffs:** Decoded balances remain zero; no live Solana RPC (Helius/Alchemy), `litesvm` execution, or live account state (SOL balances, CPI calls, account owners, closed-account rent) is wired in.
+- **Address Lookup Table contents:** Versioned v0 messages parse structurally, but LUT account data is not loaded; instructions referencing lookup-table accounts return `unresolved_lookup_account`. Live table resolution (RPC fetch of `AddressLookupTableAccount` data) is deferred to SG-M007.1.
+- **Console UX polish:** No browser end-to-end automation or component test runner exists in `web/`; no engine-token field in the console UI yet (external clients never need `X-Engine-Token` unless calling the engine directly).
+- Gateway rate limiting remains in-memory per instance; no distributed rate limiting, metrics, tracing, or alerting.
+- `ENGINE_AUTH_TOKEN` rotation is manual (update both Render services together); no secret-manager integration.
+- Branch is committed locally only; not merged to `main` and not pushed to `origin`.
 
 ## Update protocol
 

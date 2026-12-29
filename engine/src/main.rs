@@ -6,7 +6,9 @@
 //! * `--health`: write a JSON health payload to stdout and exit.
 //! * `--serve [ADDR]`: run a local, zero-framework HTTP server. `ADDR` defaults
 //!   to `127.0.0.1:8080`. `GET /health`, `POST /evaluate`, and
-//!   `POST /decode-evaluate` are supported.
+//!   `POST /decode-evaluate` are supported. When `ENGINE_AUTH_TOKEN` is set and
+//!   non-empty, `POST` routes require a matching `X-Engine-Token` header;
+//!   `GET /health` remains unauthenticated.
 //! * `--help` / `-h`: print usage.
 //!
 //! Running the binary with no arguments is equivalent to `--serve` with the
@@ -29,6 +31,8 @@ const DEFAULT_HTTP_ADDR: &str = "127.0.0.1:8080";
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_HEADER_COUNT: usize = 100;
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
+const AUTH_TOKEN_ENV: &str = "ENGINE_AUTH_TOKEN";
+const ENGINE_TOKEN_HEADER: &str = "X-Engine-Token";
 const FALLBACK_ERROR_JSON: &[u8] =
     br#"{"error":{"code":"internal_error","message":"Failed to encode error response."}}"#;
 
@@ -98,6 +102,7 @@ struct RequestHead {
     method: String,
     path: String,
     content_length: Option<u64>,
+    engine_token: Option<String>,
 }
 
 #[derive(Debug)]
@@ -401,12 +406,18 @@ fn route_request<R: BufRead>(head: &RequestHead, reader: &mut R) -> HttpResponse
             if head.method != "POST" {
                 return HttpResponse::method_not_allowed("POST");
             }
+            if let Some(response) = enforce_engine_auth(head) {
+                return response;
+            }
 
             handle_evaluation(head.content_length, reader, evaluate_request_bytes)
         }
         "/decode-evaluate" => {
             if head.method != "POST" {
                 return HttpResponse::method_not_allowed("POST");
+            }
+            if let Some(response) = enforce_engine_auth(head) {
+                return response;
             }
 
             handle_evaluation(
@@ -421,6 +432,43 @@ fn route_request<R: BufRead>(head: &RequestHead, reader: &mut R) -> HttpResponse
             "Route not found. Use GET /health, POST /evaluate, or POST /decode-evaluate.",
         ),
     }
+}
+
+/// Enforces the optional shared engine token on POST routes. When
+/// `ENGINE_AUTH_TOKEN` is unset or empty, authentication is disabled for local
+/// development. Missing or mismatched tokens receive a structured 401 without
+/// reading the request body and without echoing either token.
+fn enforce_engine_auth(head: &RequestHead) -> Option<HttpResponse> {
+    let expected = std::env::var(AUTH_TOKEN_ENV)
+        .ok()
+        .filter(|token| !token.is_empty())?;
+
+    let presented = head.engine_token.as_deref().unwrap_or("");
+    if constant_time_eq(presented.as_bytes(), expected.as_bytes()) {
+        return None;
+    }
+
+    Some(HttpResponse::error(
+        401,
+        "unauthorized",
+        "Missing or invalid engine token.",
+    ))
+}
+
+/// Compares two byte strings without short-circuiting on the first mismatch or
+/// on a length difference. The loop runs over the longer input and length
+/// inequality contributes to the final comparison mask.
+fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+    let max_len = left.len().max(right.len());
+    let mut difference: u8 = if left.len() == right.len() { 0 } else { 1 };
+
+    for index in 0..max_len {
+        let left_byte = left.get(index).copied().unwrap_or(0);
+        let right_byte = right.get(index).copied().unwrap_or(0);
+        difference |= left_byte ^ right_byte;
+    }
+
+    difference == 0
 }
 
 fn handle_evaluation<R: BufRead>(
@@ -496,6 +544,7 @@ fn read_request_head<R: BufRead>(reader: &mut R) -> Result<RequestHead, HttpErro
         .to_owned();
 
     let mut content_length: Option<u64> = None;
+    let mut engine_token: Option<String> = None;
     let mut header_bytes = request_line_bytes;
     let mut header_count = 0usize;
 
@@ -532,7 +581,8 @@ fn read_request_head<R: BufRead>(reader: &mut R) -> Result<RequestHead, HttpErro
             return Err(HttpError::bad_request("Malformed HTTP header."));
         };
 
-        if name.trim().eq_ignore_ascii_case("content-length") {
+        let header_name = name.trim();
+        if header_name.eq_ignore_ascii_case("content-length") {
             if content_length.is_some() {
                 return Err(HttpError::bad_request("Duplicate Content-Length header."));
             }
@@ -542,6 +592,11 @@ fn read_request_head<R: BufRead>(reader: &mut R) -> Result<RequestHead, HttpErro
                 .parse::<u64>()
                 .map_err(|_| HttpError::bad_request("Invalid Content-Length header."))?;
             content_length = Some(parsed);
+        } else if header_name.eq_ignore_ascii_case(ENGINE_TOKEN_HEADER) {
+            if engine_token.is_some() {
+                return Err(HttpError::bad_request("Duplicate X-Engine-Token header."));
+            }
+            engine_token = Some(value.trim().to_owned());
         }
     }
 
@@ -549,6 +604,7 @@ fn read_request_head<R: BufRead>(reader: &mut R) -> Result<RequestHead, HttpErro
         method,
         path,
         content_length,
+        engine_token,
     })
 }
 
@@ -605,6 +661,7 @@ const fn reason_phrase(status: u16) -> &'static str {
     match status {
         200 => "OK",
         400 => "Bad Request",
+        401 => "Unauthorized",
         404 => "Not Found",
         405 => "Method Not Allowed",
         411 => "Length Required",

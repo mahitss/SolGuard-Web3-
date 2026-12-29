@@ -3,10 +3,12 @@
 # Render Free does not include private services, and Free web services cannot
 # receive private-network traffic. Both services therefore run as public Free
 # web services; the gateway calls the engine over the engine's public HTTPS
-# URL. See docs/DEPLOYMENT.md for the full runbook and security caveats.
+# URL and authenticates with the shared ENGINE_AUTH_TOKEN (X-Engine-Token on
+# POST routes). See docs/DEPLOYMENT.md for the full runbook and caveats.
 #
 # Values marked `sync: false` are prompted for on the first Blueprint sync and
 # must be filled in in the Render Dashboard. Never commit real values here.
+# Enter the same high-entropy ENGINE_AUTH_TOKEN value for both services.
 
 services:
   - type: web
@@ -24,6 +26,11 @@ services:
     envVars:
       - key: PORT
         value: "10000"
+      # Shared token required by the engine on POST /evaluate and
+      # POST /decode-evaluate; GET /health stays unauthenticated for Render's
+      # health check. Must match the gateway's ENGINE_AUTH_TOKEN.
+      - key: ENGINE_AUTH_TOKEN
+        sync: false
 
   - type: web
     name: solguard-gateway
@@ -36,6 +43,10 @@ services:
     # set here: Render injects PORT (default 10000) and the rest use defaults.
     envVars:
       - key: ENGINE_URL
+        sync: false
+      # Same value as the engine service's ENGINE_AUTH_TOKEN. Sent only as
+      # X-Engine-Token on gateway-to-engine POST calls, never logged.
+      - key: ENGINE_AUTH_TOKEN
         sync: false
       - key: ALLOWED_ORIGIN
         sync: false

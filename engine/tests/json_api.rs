@@ -182,13 +182,21 @@ impl Drop for ChildGuard {
 }
 
 fn spawn_server() -> (ChildGuard, String) {
-    let mut child = Command::new(ENGINE_BIN)
+    spawn_server_with_token(None)
+}
+
+fn spawn_server_with_token(engine_auth_token: Option<&str>) -> (ChildGuard, String) {
+    let mut command = Command::new(ENGINE_BIN);
+    command
         .args(["--serve", "127.0.0.1:0"])
+        .env_remove("ENGINE_AUTH_TOKEN")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn engine HTTP server");
+        .stderr(Stdio::piped());
+    if let Some(token) = engine_auth_token {
+        command.env("ENGINE_AUTH_TOKEN", token);
+    }
+    let mut child = command.spawn().expect("spawn engine HTTP server");
 
     let stderr = child.stderr.take().expect("capture engine server stderr");
     let mut reader = BufReader::new(stderr);
@@ -208,8 +216,16 @@ fn spawn_server() -> (ChildGuard, String) {
 }
 
 fn post_request(path: &str, body: &[u8]) -> Vec<u8> {
+    post_request_with_token(path, body, None)
+}
+
+fn post_request_with_token(path: &str, body: &[u8], engine_token: Option<&str>) -> Vec<u8> {
+    let token_header = match engine_token {
+        Some(token) => format!("X-Engine-Token: {token}\r\n"),
+        None => String::new(),
+    };
     let head = format!(
-        "POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n{token_header}Content-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     );
     let mut request = head.into_bytes();
@@ -528,4 +544,64 @@ fn http_server_decode_evaluate_rejects_bad_requests_with_structured_errors() {
     let (status, body) = http_exchange(&addr, request.as_bytes());
     assert_eq!(status, 413);
     assert_clean_error_body(&body, "payload_too_large");
+}
+
+#[test]
+fn http_server_requires_engine_token_on_post_routes_when_configured() {
+    const ENGINE_TOKEN: &str = "engine-shared-token-for-tests";
+    let (_guard, addr) = spawn_server_with_token(Some(ENGINE_TOKEN));
+
+    let (status, body) = http_exchange(
+        &addr,
+        b"GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    );
+    assert_eq!(status, 200);
+    let health: Value = serde_json::from_slice(&body).expect("health response must be JSON");
+    assert_eq!(health["status"], "ok");
+
+    let evaluate_payload = serde_json::to_vec(&drain_request()).expect("serialize evaluate request");
+    let decode_payload = serde_json::to_vec(&serde_json::json!({
+        "tx_base64": legacy_empty_transaction_base64(),
+        "allowlist": [],
+    }))
+    .expect("serialize decode-evaluate request");
+
+    let routes: [(&str, &[u8]); 2] = [
+        ("/evaluate", evaluate_payload.as_slice()),
+        ("/decode-evaluate", decode_payload.as_slice()),
+    ];
+
+    for (path, payload) in routes {
+        for presented in [None, Some("wrong-engine-token")] {
+            let (status, body) = http_exchange(&addr, &post_request_with_token(path, payload, presented));
+            assert_eq!(status, 401, "{path} must reject a missing or invalid token");
+            assert_eq!(
+                body,
+                br#"{"error":{"code":"unauthorized","message":"Missing or invalid engine token."}}"#.to_vec()
+            );
+            let text = String::from_utf8_lossy(&body);
+            assert!(!text.contains(ENGINE_TOKEN));
+            if let Some(token) = presented {
+                assert!(!text.contains(token));
+            }
+        }
+
+        let (status, body) =
+            http_exchange(&addr, &post_request_with_token(path, payload, Some(ENGINE_TOKEN)));
+        assert_eq!(status, 200, "{path} must accept the configured token");
+        let report: RiskReport =
+            serde_json::from_slice(&body).expect("response must be a RiskReport");
+        assert_eq!(report.score, if path == "/evaluate" { 70 } else { 0 });
+    }
+}
+
+#[test]
+fn http_server_auth_is_disabled_when_engine_token_is_empty() {
+    let (_guard, addr) = spawn_server_with_token(Some(""));
+    let payload = serde_json::to_vec(&drain_request()).expect("serialize evaluate request");
+
+    let (status, body) = http_exchange(&addr, &post_request("/evaluate", &payload));
+    assert_eq!(status, 200);
+    let report: RiskReport = serde_json::from_slice(&body).expect("response must be a RiskReport");
+    assert_eq!(report.score, 70);
 }

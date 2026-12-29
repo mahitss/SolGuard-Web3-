@@ -42,6 +42,7 @@ var (
 type Client struct {
 	baseURL    string
 	httpClient *http.Client
+	authToken  string
 }
 
 // Result is a validated JSON response received from the engine.
@@ -81,8 +82,11 @@ func New(baseURL string, timeout time.Duration) (*Client, error) {
 	}, nil
 }
 
-// NewFromEnv creates a client from ENGINE_URL (default DefaultURL) and
-// ENGINE_TIMEOUT (Go duration, default DefaultTimeout).
+// NewFromEnv creates a client from ENGINE_URL (default DefaultURL),
+// ENGINE_TIMEOUT (Go duration, default DefaultTimeout), and the optional
+// ENGINE_AUTH_TOKEN. When ENGINE_AUTH_TOKEN is non-empty it is sent as
+// X-Engine-Token on POST /evaluate and POST /decode-evaluate requests only;
+// it is never attached to GET /health, logged, or included in errors.
 func NewFromEnv() (*Client, error) {
 	baseURL := strings.TrimSpace(os.Getenv("ENGINE_URL"))
 	if baseURL == "" {
@@ -98,7 +102,12 @@ func NewFromEnv() (*Client, error) {
 		timeout = parsed
 	}
 
-	return New(baseURL, timeout)
+	client, err := New(baseURL, timeout)
+	if err != nil {
+		return nil, err
+	}
+	client.authToken = os.Getenv("ENGINE_AUTH_TOKEN")
+	return client, nil
 }
 
 func newHTTPClient(timeout time.Duration) *http.Client {
@@ -143,6 +152,9 @@ func (c *Client) postJSON(ctx context.Context, path string, payload []byte) (Res
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept", "application/json")
+	if c.authToken != "" {
+		request.Header.Set("X-Engine-Token", c.authToken)
+	}
 
 	response, err := c.httpClient.Do(request)
 	if err != nil {

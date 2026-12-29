@@ -5,7 +5,7 @@ This runbook deploys the SolGuard release candidate using free tiers only:
 - **Render Free** — `solguard-engine` and `solguard-gateway` Docker web services defined in [`render.yaml`](../render.yaml)
 - **Vercel Hobby** — the Next.js console in `web/`
 
-> **Verification status:** these manifests and instructions were validated locally (YAML parse, scope check, and the existing local test suites). A live cloud deployment and URL smoke test were **not** executed in SG-M006.1; they are the remaining gated step (SG-M006.2). Provider free-tier terms and limits can change; confirm them before relying on this setup.
+> **Verification status:** these manifests and instructions were validated locally (YAML parse, Render schema check, scope check, and the local test suites). A live cloud deployment and URL smoke test were **not** executed in SG-M006.1 or SG-M006.2; they remain a separate gated follow-up. Provider free-tier terms and limits can change; confirm them before relying on this setup.
 
 ---
 
@@ -21,6 +21,8 @@ Vercel Hobby — web/ Next.js console
   ▼
 Render Free web service — solguard-gateway (Docker, rootDir: gateway)
   │  HTTPS, ENGINE_URL
+  │  X-Engine-Token on POST /evaluate and /decode-evaluate only
+  │  (from ENGINE_AUTH_TOKEN; GET /health is unauthenticated)
   ▼
 Render Free web service — solguard-engine (Docker, rootDir: engine)
 ```
@@ -31,13 +33,22 @@ Render Free web service — solguard-engine (Docker, rootDir: engine)
 | `solguard-gateway` | Render Free web service (Docker) | `https://<gateway-service>.onrender.com` | ₹0 |
 | `solguard-engine` | Render Free web service (Docker) | `https://<engine-service>.onrender.com` | ₹0 |
 
+### Engine authentication (`ENGINE_AUTH_TOKEN`)
+
+SG-M006.2 adds an optional shared token between the gateway and the engine:
+
+- When `ENGINE_AUTH_TOKEN` is set and non-empty on the engine, `POST /evaluate` and `POST /decode-evaluate` require `X-Engine-Token` with the same value. Missing or invalid tokens receive `401 Unauthorized` with `{"error":{"code":"unauthorized","message":"Missing or invalid engine token."}}` before the request body is read. `GET /health` stays unauthenticated so Render health checks and cold-start warm-ups work.
+- The gateway reads `ENGINE_AUTH_TOKEN` and attaches `X-Engine-Token` only on its engine `POST` calls (`/evaluate` and `/decode-evaluate`). It never attaches the header to the engine `GET /health` probe, and neither service logs the token or the header.
+- Set the **same** high-entropy `ENGINE_AUTH_TOKEN` value on both `solguard-engine` and `solguard-gateway`. If the value is empty or unset on the engine, engine auth is disabled (local development only). If the gateway's token is empty or does not match, engine POST calls fail with `401 unauthorized` and the gateway forwards that response to the caller.
+- The comparison is constant-time over the token bytes. Rotation is manual: generate a new value and update both Render services together.
+
 ### Why the engine is a public Render web service
 
 On Render, **private services, background workers, and cron jobs are not part of the Free plan**, and a Free web service can *send* private-network requests but **cannot receive** them. To keep the deployment at ₹0/month, `render.yaml` defines **both** services as `type: web` with `plan: free`.
 
 The gateway reaches the engine over the engine's public HTTPS URL (`ENGINE_URL`).
 
-> **Security consequence:** the engine has no API-key authentication. Anyone who discovers the engine URL can call its `/evaluate` and `/decode-evaluate` endpoints directly. `API_KEYS_SHA256` protects the **gateway** routes (`POST /v1/simulate`, `POST /v1/decode-evaluate`) only. Treat this as a release-candidate/demo deployment. On a paid Render workspace, change `solguard-engine` to a `pserv` (private service) and point `ENGINE_URL` at its internal address instead.
+> **Security consequence:** because the engine is a public web service, set `ENGINE_AUTH_TOKEN` on both services so callers without the token cannot use the engine's `POST /evaluate` or `POST /decode-evaluate` endpoints. `API_KEYS_SHA256` protects the **gateway** routes (`POST /v1/simulate`, `POST /v1/decode-evaluate`) only. The engine token is a static shared secret with no per-caller identity or rate limiting; treat this as a release-candidate/demo deployment. On a paid Render workspace, change `solguard-engine` to a `pserv` (private service) and point `ENGINE_URL` at its internal address instead.
 
 ### Render Free behavior
 
@@ -66,16 +77,16 @@ The gateway reaches the engine over the engine's public HTTPS URL (`ENGINE_URL`)
 | Variable | Value | Notes |
 | --- | --- | --- |
 | `PORT` | `10000` | Set in `render.yaml`; the `dockerCommand` binds `0.0.0.0:10000`. |
-
-No secrets or other engine environment variables are required.
+| `ENGINE_AUTH_TOKEN` | `<high-entropy-shared-token>` | `sync: false` in `render.yaml`; prompted on first Blueprint sync. Set the same value on the gateway. When non-empty, `POST /evaluate` and `POST /decode-evaluate` require `X-Engine-Token`; `GET /health` stays unauthenticated. Empty disables engine auth. |
 
 ### Render — `solguard-gateway`
 
-The three required variables use `sync: false` in `render.yaml`. Render prompts for them on the first Blueprint sync; enter values in the Render Dashboard. They are never committed to Git.
+The four variables below use `sync: false` in `render.yaml`. Render prompts for them on the first Blueprint sync; enter values in the Render Dashboard. They are never committed to Git. `ENGINE_URL` and `ALLOWED_ORIGIN` are required; `API_KEYS_SHA256` and `ENGINE_AUTH_TOKEN` are optional but strongly recommended for a public deployment.
 
 | Variable | Example / format | Notes |
 | --- | --- | --- |
 | `ENGINE_URL` | `https://solguard-engine.onrender.com` | Actual public HTTPS URL of the engine service from the Render Dashboard. A trailing slash is harmless. Must be `http://` or `https://` with a host or the gateway exits at startup. |
+| `ENGINE_AUTH_TOKEN` | `<high-entropy-shared-token>` | Same value as the engine's `ENGINE_AUTH_TOKEN`. When non-empty, the gateway sends it as `X-Engine-Token` on engine `POST` calls only (never on `GET /health`) and never logs it. Empty/unset sends no header. |
 | `ALLOWED_ORIGIN` | `https://<your-vercel-production-domain>` | Exact-match browser `Origin`: scheme + host + optional port, **no trailing slash or path**. The single value `*` allows any origin (not recommended); a comma-separated list is not supported. Empty/unset disables CORS headers (`curl` still works, browsers cannot call it). |
 | `API_KEYS_SHA256` | `<64-char-lowercase-hex-sha256>[,<...>]` | Optional. Comma-separated lowercase hex SHA-256 digests of accepted raw `X-API-Key` values. Empty/unset disables gateway auth; malformed values abort gateway startup. |
 
@@ -102,7 +113,7 @@ Render injects `PORT` (default `10000`) automatically. Optional tuning variables
 
 ---
 
-## 3. Generate an API key digest (recommended)
+## 3. Generate an API key digest and engine token (recommended)
 
 Only SHA-256 digests go into `API_KEYS_SHA256`; keep the raw key in a password manager. Run in a private local shell:
 
@@ -112,14 +123,18 @@ API_KEY="$(openssl rand -hex 32)"
 
 # Compute the lowercase hex SHA-256 digest accepted by API_KEYS_SHA256
 printf '%s' "$API_KEY" | sha256sum | awk '{print $1}'
+
+# Generate a separate high-entropy token for ENGINE_AUTH_TOKEN
+openssl rand -hex 32
 ```
 
 - Paste the 64-character digest into `API_KEYS_SHA256` on Render. Multiple digests are comma-separated with no spaces.
-- Use the raw key as the `X-API-Key` header in curl, or paste it into the console's optional API key field. The SDK sends it only on POST routes, never on `GET /health`.
-- **Rotation:** add the new digest (comma-separated), move clients to the new raw key, then remove the old digest and redeploy if Render does not restart automatically.
-- Leaving `API_KEYS_SHA256` empty disables gateway auth. That is acceptable only for a quick smoke test, not for a public demo.
+- Paste the same high-entropy token into `ENGINE_AUTH_TOKEN` on **both** `solguard-engine` and `solguard-gateway`. Do not reuse the gateway API key as the engine token.
+- Use the raw API key as the `X-API-Key` header in curl, or paste it into the console's optional API key field. The SDK sends it only on POST routes, never on `GET /health`. The engine token is only sent from the gateway to the engine over HTTPS; external clients never need `X-Engine-Token` unless they call the engine directly.
+- **Rotation:** for `API_KEYS_SHA256`, add the new digest (comma-separated), move clients to the new raw key, then remove the old digest and redeploy if Render does not restart automatically. For `ENGINE_AUTH_TOKEN`, generate a new value and update both Render services together; a mismatch returns `401 unauthorized` on gateway POST routes.
+- Leaving `API_KEYS_SHA256` empty disables gateway auth, and leaving `ENGINE_AUTH_TOKEN` empty disables engine auth. That is acceptable only for local development or a quick smoke test, not for a public demo.
 
-Never commit real keys, digests, or personal credentials to `render.yaml`, `.env.example`, `README.md`, or the ledger.
+Never commit real keys, tokens, digests, or personal credentials to `render.yaml`, `.env.example`, `README.md`, or the ledger.
 
 ---
 
@@ -134,12 +149,13 @@ Never commit real keys, digests, or personal credentials to `render.yaml`, `.env
    - `solguard-gateway` — Docker, rootDir `gateway`, plan `free`, health check `/health`
 4. Supply the `sync: false` variables when prompted:
    - `ENGINE_URL`: initially `https://solguard-engine.onrender.com` (replace with the actual URL shown once the engine service exists)
+   - `ENGINE_AUTH_TOKEN`: the same high-entropy token (from section 3) on **both** `solguard-engine` and `solguard-gateway`
    - `ALLOWED_ORIGIN`: the exact Vercel production origin (can be filled after step B)
    - `API_KEYS_SHA256`: digest from section 3, or blank for a temporary smoke test
 5. Apply the Blueprint and wait for both Docker builds. Expected logs:
    - Engine: `solguard-engine listening on http://0.0.0.0:10000`
    - Gateway: `solguard-gateway listening on :10000`
-6. Open `solguard-gateway` → **Environment** and confirm `ENGINE_URL` is the engine's public HTTPS URL, `ALLOWED_ORIGIN` is the exact Vercel origin, and `API_KEYS_SHA256` contains only lowercase hex digests. Save changes; redeploy the gateway if Render does not do it automatically.
+6. Open `solguard-gateway` → **Environment** and confirm `ENGINE_URL` is the engine's public HTTPS URL, `ENGINE_AUTH_TOKEN` is the same value as on `solguard-engine`, `ALLOWED_ORIGIN` is the exact Vercel origin, and `API_KEYS_SHA256` contains only lowercase hex digests. Save changes; redeploy the gateway if Render does not do it automatically.
 
 > Render prompts for `sync: false` values only on the first Blueprint sync. Later changes to those values must be made in the Render Dashboard (or with a Blueprint re-sync that preserves them).
 
@@ -170,6 +186,7 @@ Set these variables in your shell (replace with the actual URLs; never commit th
 export ENGINE_URL="https://solguard-engine.onrender.com"
 export GATEWAY_URL="https://solguard-gateway.onrender.com"
 export API_KEY="<raw-api-key-if-auth-enabled>"
+export ENGINE_AUTH_TOKEN="<engine-token-if-configured>"
 ```
 
 ### 5.1 Warm up cold services (long timeout)
@@ -201,9 +218,36 @@ Expected gateway body:
 curl -i --max-time 120 "$GATEWAY_URL/health"
 ```
 
-Expected `HTTP/2 200` (or `HTTP/1.1 200`), the JSON above, and an `X-Request-Id` response header. Health requires no API key.
+Expected `HTTP/2 200` (or `HTTP/1.1 200`), the JSON above, and an `X-Request-Id` response header. Health requires no API key. The gateway's engine health probe also never sends `X-Engine-Token`, so the engine's `/health` must remain unauthenticated.
 
-### 5.3 `curl /v1/simulate`
+### 5.3 Engine auth check (direct engine call)
+
+When `ENGINE_AUTH_TOKEN` is set on the engine, a direct POST without the matching header must fail:
+
+```sh
+curl -i --max-time 30 -X POST "$ENGINE_URL/evaluate" \
+  -H "Content-Type: application/json" \
+  -d '{"snapshot":{"signer_pubkey":"11111111111111111111111111111111","pre_sol_lamports":1000000000,"post_sol_lamports":1000000000,"has_incoming_asset_swap":false,"instructions":[],"cpi_calls":[],"closed_token_accounts":[]},"allowlist":[]}'
+```
+
+Expected `401 Unauthorized` with:
+
+```json
+{"error":{"code":"unauthorized","message":"Missing or invalid engine token."}}
+```
+
+With the header it succeeds:
+
+```sh
+curl -i --max-time 30 -X POST "$ENGINE_URL/evaluate" \
+  -H "Content-Type: application/json" \
+  -H "X-Engine-Token: $ENGINE_AUTH_TOKEN" \
+  -d '{"snapshot":{"signer_pubkey":"11111111111111111111111111111111","pre_sol_lamports":1000000000,"post_sol_lamports":1000000000,"has_incoming_asset_swap":false,"instructions":[],"cpi_calls":[],"closed_token_accounts":[]},"allowlist":[]}'
+```
+
+Expected `200 OK` with `{"score":0,"severity":"Safe","findings":[]}`. If `ENGINE_AUTH_TOKEN` is empty on the engine, omit the header; local development leaves it empty. Never paste the real token into shell history on a shared machine.
+
+### 5.4 `curl /v1/simulate`
 
 ```sh
 curl -i --max-time 30 -X POST "$GATEWAY_URL/v1/simulate" \
@@ -224,6 +268,8 @@ If gateway auth is enabled and `X-API-Key` is missing or invalid, expect `401` w
 {"error":{"code":"unauthorized","message":"Missing or invalid API key."}}
 ```
 
+If gateway auth passes but the engine rejects the gateway's `X-Engine-Token` (mismatched `ENGINE_AUTH_TOKEN` between services, or empty on the engine when the gateway sends one), the gateway forwards the engine's `401` with `"Missing or invalid engine token."` instead. Check that both services have the same `ENGINE_AUTH_TOKEN` value.
+
 If `API_KEYS_SHA256` is empty, omit the `X-API-Key` header. To test the 401 path explicitly:
 
 ```sh
@@ -232,7 +278,7 @@ curl -i --max-time 30 -X POST "$GATEWAY_URL/v1/simulate" \
   -d '{"snapshot":{"signer_pubkey":"11111111111111111111111111111111","pre_sol_lamports":1000000000,"post_sol_lamports":1000000000,"has_incoming_asset_swap":false,"instructions":[],"cpi_calls":[],"closed_token_accounts":[]},"allowlist":[]}'
 ```
 
-### 5.4 `curl /v1/decode-evaluate`
+### 5.5 `curl /v1/decode-evaluate`
 
 The payload below is a valid base64-encoded legacy transaction with one signer and zero instructions:
 
@@ -251,7 +297,7 @@ Expected `200 OK`:
 
 Omit the `X-API-Key` header when gateway auth is disabled.
 
-### 5.5 CORS preflight check
+### 5.6 CORS preflight check
 
 With `ALLOWED_ORIGIN` set to the exact Vercel production origin:
 
@@ -264,7 +310,7 @@ curl -i --max-time 30 -X OPTIONS "$GATEWAY_URL/v1/simulate" \
 
 Expected `204 No Content` with `Access-Control-Allow-Origin` equal to that exact origin, `Access-Control-Allow-Methods: POST, OPTIONS`, and `Access-Control-Allow-Headers: Content-Type, X-API-Key`.
 
-### 5.6 Console check
+### 5.7 Console check
 
 1. Open the Vercel production URL after warming both Render services.
 2. Run a preset in the console (`POST /v1/simulate`).
@@ -281,7 +327,9 @@ Expected `204 No Content` with `Access-Control-Allow-Origin` equal to that exact
 | Gateway `/health` shows `"engine":"unavailable"` | Engine cold/starting, wrong `ENGINE_URL`, or cold-start exceeds the 1 s health probe | Wake `$ENGINE_URL/health` first, confirm `ENGINE_URL` is the engine's public HTTPS URL, retry. |
 | Gateway POST returns `504 engine_timeout` | Engine cold or slow; default `ENGINE_TIMEOUT` is 5 s | Warm the engine first, check engine logs; only then consider tuning `ENGINE_TIMEOUT`. |
 | Browser CORS error while curl works | `ALLOWED_ORIGIN` mismatch (trailing slash, wrong domain, preview URL) or empty | Set the exact production origin in the Render Dashboard and redeploy if needed. |
-| `401 unauthorized` | Missing/wrong raw key or digest mismatch | Use the raw key whose lowercase hex SHA-256 digest is in `API_KEYS_SHA256`. |
+| `401 unauthorized` with `Missing or invalid API key.` | Missing/wrong raw key or digest mismatch | Use the raw key whose lowercase hex SHA-256 digest is in `API_KEYS_SHA256`. |
+| `401 unauthorized` with `Missing or invalid engine token.` | Gateway and engine `ENGINE_AUTH_TOKEN` values differ, or the engine has a token while the gateway's is empty (or vice versa) | Set the same `ENGINE_AUTH_TOKEN` on both `solguard-engine` and `solguard-gateway`, then redeploy/restart both. |
+| Direct engine POST returns `401` | Expected when `ENGINE_AUTH_TOKEN` is set on the engine | Send `X-Engine-Token` from the gateway (automatic) or in the direct smoke test; leave `ENGINE_AUTH_TOKEN` empty only for local development. |
 | Gateway fails at startup with config error | Malformed `API_KEYS_SHA256`, invalid `ENGINE_URL`, or invalid `RATE_LIMIT_*` / `ENGINE_TIMEOUT` | Correct the Render env vars; check deploy logs. |
 | Vercel build cannot find `@solguard/sdk` | Wrong Root Directory, outside-root files excluded, or install not run from repo root | Use Root Directory `web`, enable outside-root files, install command `cd .. && pnpm install --frozen-lockfile`. |
 | Console calls localhost or an old gateway | `NEXT_PUBLIC_GATEWAY_URL` wrong or changed without redeploy | Set it in Vercel Production env and redeploy (build-time inline). |
@@ -293,9 +341,10 @@ Expected `204 No Content` with `Access-Control-Allow-Origin` equal to that exact
 
 ## 7. Security checklist and cleanup
 
-- No real API keys, tokens, digests, or credentials are committed. `ENGINE_URL`, `ALLOWED_ORIGIN`, and `API_KEYS_SHA256` are `sync: false` in `render.yaml` and set only in Render.
-- Only SHA-256 digests are stored in `API_KEYS_SHA256`; raw keys belong in a password manager and, transiently, in the console's in-memory field.
-- Both platforms terminate HTTPS. Always call the gateway over `https://`; `X-API-Key` is a plain request header.
-- Free-plan caveat: the engine is publicly reachable because Render private services are not free. Do not send sensitive data through this release-candidate setup; move the engine to a paid private service for a hardened deployment.
-- Gateway logs are stdout JSON lines (`method`, `path`, `status`, `duration_ms`, `request_id`) and exclude headers, API keys, and bodies.
-- **Cleanup:** suspend or delete the Render Blueprint services and the Vercel project when finished so they stop consuming free hours. Rotate any raw key ever pasted into a shared terminal or chat.
+- No real API keys, tokens, digests, or credentials are committed. `ENGINE_URL`, `ENGINE_AUTH_TOKEN`, `ALLOWED_ORIGIN`, and `API_KEYS_SHA256` are `sync: false` in `render.yaml` and set only in Render; `ENGINE_AUTH_TOKEN` must match on the engine and gateway services.
+- Only SHA-256 digests are stored in `API_KEYS_SHA256`; raw keys belong in a password manager and, transiently, in the console's in-memory field. `ENGINE_AUTH_TOKEN` is a static shared secret stored only in Render's environment and, transiently, in the deploying shell; it is compared in constant time by the engine.
+- Neither service logs `ENGINE_AUTH_TOKEN` or `X-Engine-Token`; the gateway attaches `X-Engine-Token` only on engine POST calls and never on `GET /health`.
+- Both platforms terminate HTTPS. Always call the gateway over `https://`; `X-API-Key` and `X-Engine-Token` are plain request headers whose confidentiality depends on TLS.
+- Free-plan caveat: the engine is publicly reachable because Render private services are not free. `ENGINE_AUTH_TOKEN` protects engine POST routes, but it is a shared static secret with no per-caller identity, audit trail, or rate limit. Do not send sensitive data through this release-candidate setup; move the engine to a paid private service for a hardened deployment.
+- Gateway logs are stdout JSON lines (`method`, `path`, `status`, `duration_ms`, `request_id`) and exclude headers, API keys, engine tokens, and bodies.
+- **Cleanup:** suspend or delete the Render Blueprint services and the Vercel project when finished so they stop consuming free hours. Rotate any raw key or engine token ever pasted into a shared terminal or chat.

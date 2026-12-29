@@ -3,6 +3,8 @@ services:
     build:
       context: ./engine
       dockerfile: Dockerfile
+    environment:
+      ENGINE_AUTH_TOKEN: "${ENGINE_AUTH_TOKEN:-}"
     expose:
       - "8080"
     networks:
@@ -20,6 +22,7 @@ services:
       dockerfile: Dockerfile
     environment:
       ENGINE_URL: http://engine:8080
+      ENGINE_AUTH_TOKEN: "${ENGINE_AUTH_TOKEN:-}"
       PORT: "8080"
       API_KEYS_SHA256: "${API_KEYS_SHA256:-}"
       ALLOWED_ORIGIN: "${ALLOWED_ORIGIN:-}"

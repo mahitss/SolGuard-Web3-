@@ -85,6 +85,126 @@ func TestNewFromEnv(t *testing.T) {
 	}
 }
 
+func TestNewFromEnvEngineTokenOnPostsOnly(t *testing.T) {
+	const token = "engine-shared-secret-for-tests"
+
+	var (
+		mu     sync.Mutex
+		gotTok = make(map[string]string)
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		gotTok[r.Method+" "+r.URL.Path] = r.Header.Get("X-Engine-Token")
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/health" {
+			_, _ = w.Write([]byte(`{"service":"solguard-engine","version":"0.1.0","status":"ok"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"score":0,"severity":"Safe","findings":[]}`))
+	}))
+	defer server.Close()
+
+	t.Setenv("ENGINE_URL", server.URL)
+	t.Setenv("ENGINE_TIMEOUT", "2s")
+	t.Setenv("ENGINE_AUTH_TOKEN", token)
+
+	client, err := NewFromEnv()
+	if err != nil {
+		t.Fatalf("NewFromEnv returned error: %v", err)
+	}
+	if client.authToken != token {
+		t.Fatalf("authToken = %q, want configured token", client.authToken)
+	}
+
+	if _, err := client.Evaluate(context.Background(), []byte(`{}`)); err != nil {
+		t.Fatalf("Evaluate returned error: %v", err)
+	}
+	if _, err := client.DecodeEvaluate(context.Background(), []byte(`{}`)); err != nil {
+		t.Fatalf("DecodeEvaluate returned error: %v", err)
+	}
+	if err := client.Health(context.Background()); err != nil {
+		t.Fatalf("Health returned error: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	want := map[string]string{
+		"POST /evaluate":        token,
+		"POST /decode-evaluate": token,
+		"GET /health":           "",
+	}
+	for key, wantToken := range want {
+		got, ok := gotTok[key]
+		if !ok {
+			t.Fatalf("engine did not receive %s", key)
+		}
+		if got != wantToken {
+			t.Fatalf("%s X-Engine-Token = %q, want %q", key, got, wantToken)
+		}
+	}
+}
+
+func TestNewFromEnvOmittedEmptyEngineToken(t *testing.T) {
+	var (
+		mu       sync.Mutex
+		tokenSet bool
+		got      string
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		_, tokenSet = r.Header["X-Engine-Token"]
+		got = r.Header.Get("X-Engine-Token")
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"score":0,"severity":"Safe","findings":[]}`))
+	}))
+	defer server.Close()
+
+	t.Setenv("ENGINE_URL", server.URL)
+	t.Setenv("ENGINE_AUTH_TOKEN", "")
+
+	client, err := NewFromEnv()
+	if err != nil {
+		t.Fatalf("NewFromEnv returned error: %v", err)
+	}
+	if _, err := client.Evaluate(context.Background(), []byte(`{}`)); err != nil {
+		t.Fatalf("Evaluate returned error: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if tokenSet || got != "" {
+		t.Fatalf("X-Engine-Token header was sent for empty ENGINE_AUTH_TOKEN: set=%v value=%q", tokenSet, got)
+	}
+}
+
+func TestEngineTokenNotLeakedInErrors(t *testing.T) {
+	const token = "engine-token-must-not-leak"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":{"code":"unauthorized","message":"Missing or invalid engine token."}}`))
+	}))
+	url := server.URL
+	server.Close()
+
+	t.Setenv("ENGINE_URL", url)
+	t.Setenv("ENGINE_AUTH_TOKEN", token)
+	client, err := NewFromEnv()
+	if err != nil {
+		t.Fatalf("NewFromEnv returned error: %v", err)
+	}
+
+	_, err = client.Evaluate(context.Background(), []byte(`{}`))
+	if err == nil {
+		t.Fatal("Evaluate unexpectedly succeeded against a closed server")
+	}
+	if strings.Contains(err.Error(), token) {
+		t.Fatalf("error leaked engine token: %v", err)
+	}
+}
+
 func TestEvaluateSuccess(t *testing.T) {
 	const requestBody = `{"snapshot":{"signer_pubkey":"signer"},"allowlist":[]}`
 	const responseBody = `{"score":70,"severity":"CriticalBlock","findings":[]}`

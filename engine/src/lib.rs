@@ -2,8 +2,9 @@
 //!
 //! SG-M002.2 adds the JSON request/response contract over the deterministic
 //! risk-evaluation model and five threat rules from SG-M002.1. SG-M004.1 adds a
-//! bounds-checked decoder for legacy Solana wire transactions. Versioned
-//! transactions, runtime simulation, and RPC integration remain deferred.
+//! bounds-checked decoder for legacy Solana wire transactions, and SG-M006.2
+//! extends it to versioned v0 messages with Address Lookup Table section
+//! parsing. Live runtime simulation and RPC integration remain deferred.
 
 use serde::Serialize;
 

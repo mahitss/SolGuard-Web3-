@@ -1222,6 +1222,53 @@ func TestRequestLoggingRecordsSafeStructuredEntry(t *testing.T) {
 	}
 }
 
+func TestRequestLoggingExcludesEngineAuthToken(t *testing.T) {
+	const engineToken = "super-secret-engine-token"
+	gotToken := make(chan string, 1)
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotToken <- r.Header.Get("X-Engine-Token")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(cleanReport))
+	}))
+	defer mock.Close()
+
+	t.Setenv("ENGINE_URL", mock.URL)
+	t.Setenv("ENGINE_AUTH_TOKEN", engineToken)
+	engineClient, err := engine.NewFromEnv()
+	if err != nil {
+		t.Fatalf("engine.NewFromEnv: %v", err)
+	}
+
+	var logBuffer bytes.Buffer
+	gw := newGateway(gatewayConfig{
+		Engine:    engineClient,
+		Limiter:   ratelimit.New(1000, time.Minute),
+		LogWriter: &logBuffer,
+	})
+	request := httptest.NewRequest(http.MethodPost, "/v1/simulate", strings.NewReader(validJSONPayload))
+	request.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+
+	gw.routes().ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body=%s)", recorder.Code, recorder.Body.String())
+	}
+	if token := <-gotToken; token != engineToken {
+		t.Fatalf("engine X-Engine-Token = %q, want configured token", token)
+	}
+	entries := decodeRequestLogs(t, &logBuffer)
+	if len(entries) != 1 {
+		t.Fatalf("request log lines = %d, want 1", len(entries))
+	}
+	logs := logBuffer.String()
+	for _, forbidden := range []string{engineToken, "X-Engine-Token"} {
+		if strings.Contains(logs, forbidden) {
+			t.Fatalf("request log leaked %q: %s", forbidden, logs)
+		}
+	}
+}
+
 func TestRequestLoggingCapturesStatusesAcrossRoutes(t *testing.T) {
 	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
