@@ -457,6 +457,71 @@ test("simulate() rejects a JSON response that does not match RiskReport", async 
   );
 });
 
+test("simulate() parses RiskReports both with and without optional telemetry", async () => {
+  const telemetry = {
+    pre_sol_lamports: 1_000_000_000,
+    post_sol_lamports: 50_000_000,
+    sol_delta_lamports: -950_000_000,
+    cpi_programs: ["TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"],
+    instruction_count: 2,
+  };
+  const reports = [
+    SAFE_REPORT,
+    { ...SAFE_REPORT, telemetry },
+  ];
+
+  for (const responseReport of reports) {
+    const client = new SolGuardClient({
+      baseUrl: "http://gateway.test:8080",
+      fetch: async () => jsonResponse(responseReport),
+    });
+    const report = await client.simulate(SAMPLE_REQUEST);
+    assert.deepEqual(report, responseReport);
+  }
+});
+
+test("simulate() rejects a RiskReport with malformed telemetry", async () => {
+  const invalidReports = [
+    { ...SAFE_REPORT, telemetry: "not-an-object" },
+    {
+      ...SAFE_REPORT,
+      telemetry: {
+        pre_sol_lamports: -1,
+        post_sol_lamports: 0,
+        sol_delta_lamports: 1,
+        cpi_programs: [],
+        instruction_count: 0,
+      },
+    },
+    {
+      ...SAFE_REPORT,
+      telemetry: {
+        pre_sol_lamports: 0,
+        post_sol_lamports: 0,
+        sol_delta_lamports: 0,
+        cpi_programs: [42],
+        instruction_count: 0,
+      },
+    },
+  ];
+
+  for (const responseReport of invalidReports) {
+    const client = new SolGuardClient({
+      baseUrl: "http://gateway.test:8080",
+      fetch: async () => jsonResponse(responseReport),
+    });
+    await assert.rejects(
+      () => client.simulate(SAMPLE_REQUEST),
+      (error) => {
+        assert.ok(error instanceof SolGuardApiError);
+        assert.equal(error.status, 200);
+        assert.equal(error.code, "invalid_response");
+        return true;
+      },
+    );
+  }
+});
+
 test("simulate() aborts on timeout and throws a typed timeout error", async () => {
   let aborted = false;
   const client = new SolGuardClient({

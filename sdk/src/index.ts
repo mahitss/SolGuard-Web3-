@@ -18,6 +18,7 @@ export type {
   RiskFinding,
   RiskReport,
   RiskSeverity,
+  RiskTelemetry,
   SimulationSnapshot,
 } from "./types.ts";
 

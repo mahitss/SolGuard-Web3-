@@ -878,3 +878,82 @@ fn incomplete_decoded_instructions_are_skipped_without_panicking() {
 
     assert_report(&report, 0, RiskSeverity::Safe, &[]);
 }
+
+#[test]
+fn telemetry_reports_snapshot_balances_and_signed_delta() {
+    let cases = [
+        (1_000_000_000_u64, 999_995_000_u64, -5_000_i128),
+        (1_000_000_000, 1_500_000_000, 500_000_000),
+        (42, 42, 0),
+    ];
+
+    for (pre, post, expected_delta) in cases {
+        let snapshot = SimulationSnapshot {
+            pre_sol_lamports: pre,
+            post_sol_lamports: post,
+            ..benign_snapshot()
+        };
+
+        let report = evaluate_risk(&snapshot, ALLOWLIST);
+
+        let telemetry = report.telemetry.as_ref().expect("telemetry is populated");
+        assert_eq!(telemetry.pre_sol_lamports, pre);
+        assert_eq!(telemetry.post_sol_lamports, post);
+        assert_eq!(telemetry.sol_delta_lamports, expected_delta);
+    }
+}
+
+#[test]
+fn telemetry_deduplicates_cpi_programs_and_counts_instructions() {
+    let mut snapshot = benign_snapshot();
+    snapshot.instructions.push(instruction("Transfer"));
+    snapshot.instructions.push(instruction("Transfer"));
+    snapshot.cpi_calls.push(CpiCall {
+        program_id: VERIFIED.to_owned(),
+    });
+    snapshot.cpi_calls.push(CpiCall {
+        program_id: VERIFIED.to_owned(),
+    });
+    snapshot.cpi_calls.push(CpiCall {
+        program_id: ATTACKER.to_owned(),
+    });
+
+    let report = evaluate_risk(&snapshot, ALLOWLIST);
+
+    let telemetry = report.telemetry.as_ref().expect("telemetry is populated");
+    assert_eq!(telemetry.instruction_count, 2);
+    assert_eq!(
+        telemetry.cpi_programs,
+        vec![VERIFIED.to_owned(), ATTACKER.to_owned()]
+    );
+    // Telemetry is additive and does not alter scoring.
+    assert_report(
+        &report,
+        35,
+        RiskSeverity::Caution,
+        &[RULE_UNKNOWN_PROGRAM_CPI],
+    );
+}
+
+#[test]
+fn telemetry_handles_u64_extreme_balances_without_overflow() {
+    let drained = SimulationSnapshot {
+        pre_sol_lamports: u64::MAX,
+        post_sol_lamports: 0,
+        ..benign_snapshot()
+    };
+    let report = evaluate_risk(&drained, ALLOWLIST);
+    let telemetry = report.telemetry.as_ref().expect("telemetry is populated");
+    assert_eq!(telemetry.sol_delta_lamports, -i128::from(u64::MAX));
+
+    let funded = SimulationSnapshot {
+        pre_sol_lamports: 0,
+        post_sol_lamports: u64::MAX,
+        ..benign_snapshot()
+    };
+    let report = evaluate_risk(&funded, ALLOWLIST);
+    let telemetry = report.telemetry.as_ref().expect("telemetry is populated");
+    assert_eq!(telemetry.sol_delta_lamports, i128::from(u64::MAX));
+    assert_eq!(telemetry.instruction_count, 0);
+    assert!(telemetry.cpi_programs.is_empty());
+}

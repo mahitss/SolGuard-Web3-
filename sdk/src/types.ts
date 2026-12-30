@@ -58,10 +58,27 @@ export interface RiskFinding {
   reason: string;
 }
 
+/**
+ * Optional simulation telemetry returned alongside a RiskReport.
+ *
+ * `sol_delta_lamports` is signed (`post_sol_lamports - pre_sol_lamports`) and
+ * fits an exact JavaScript number for practical SOL balances, though lamport
+ * values near `Number.MAX_SAFE_INTEGER` can lose integer precision after JSON
+ * parsing. Telemetry is optional so older engine responses remain valid.
+ */
+export interface RiskTelemetry {
+  pre_sol_lamports: number;
+  post_sol_lamports: number;
+  sol_delta_lamports: number;
+  cpi_programs: string[];
+  instruction_count: number;
+}
+
 export interface RiskReport {
   score: number;
   severity: RiskSeverity;
   findings: RiskFinding[];
+  telemetry?: RiskTelemetry | undefined;
 }
 
 export interface GatewayErrorDetail {

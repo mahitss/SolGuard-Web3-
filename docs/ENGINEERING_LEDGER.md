@@ -24,7 +24,8 @@ This ledger records milestone decisions, status, and verification evidence under
 | SG-M006.2 | v0 Decoder & Shared Engine Token (`ENGINE_AUTH_TOKEN` / `X-Engine-Token`) | Complete (merged into local `main` at `e3802d8`) |
 | SG-M007.1 | Merge SG-M006.2 + Optional Solana RPC Simulation Adapter | Complete (merged into local `main` and pushed at `8ee39c8`) |
 | SG-M007.2 | Merge SG-M007.1 + Optional simulate_rpc Flag in SDK & Web Console | Complete (merged into local `main` at `ee5c708`) |
-| SG-M008.1 | Merge SG-M007.2 + Token-2022 / Deep Threat Rules & RPC Inner-CPI Extraction | Complete (committed on `feat/sg-m008-1-deep-threat-engine`, not merged, not pushed) |
+| SG-M008.1 | Merge SG-M007.2 + Token-2022 / Deep Threat Rules & RPC Inner-CPI Extraction | Complete (fast-forward merged into local `main` at `0105577`) |
+| SG-M008.2 | Merge SG-M008.1 + Additive RiskReport Telemetry & Balance Diff / CPI Inspector UI | Complete (committed on `feat/sg-m008-2-inspector-ui`, not merged, not pushed) |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 
@@ -883,6 +884,70 @@ Total score remains capped at 100 via `saturating_add` + `.min(100)`; every rule
 - Gateway rate limiting remains in-memory per instance; no distributed rate limiting, metrics, tracing, or alerting.
 - Dodo Payments test-mode integration and hosted URL verification remain outstanding.
 - Branch committed locally only; not merged to `main` and not pushed to `origin`.
+
+## SG-M008.2 — Merge SG-M008.1 + Additive RiskReport Telemetry & Balance Diff / CPI Inspector UI
+
+**Status:** Complete (committed on `feat/sg-m008-2-inspector-ui`, not merged, not pushed)
+
+**Date:** 2026-12-30
+
+**Branch:** `feat/sg-m008-2-inspector-ui` created from `main` after fast-forward merging `feat/sg-m008-1-deep-threat-engine` (`main` at `0105577`).
+
+**Scope:** `engine/src/types.rs`, `engine/src/rules.rs`, `engine/src/lib.rs`, `engine/tests/risk_engine.rs`, `engine/tests/json_api.rs`, `sdk/src/types.ts`, `sdk/src/client.ts`, `sdk/src/index.ts`, `sdk/test/client.test.mjs`, `web/components/RiskReportPanel.tsx`, and `docs/ENGINEERING_LEDGER.md`. No files under `gateway/` were modified. No new external Rust crates or npm packages were added.
+
+**Delivered — Additive Engine Telemetry (`engine/src/types.rs`, `engine/src/rules.rs`):**
+
+Added `RiskTelemetry` and an optional `telemetry: Option<RiskTelemetry>` field on `RiskReport`, serialized with `#[serde(default, skip_serializing_if = "Option::is_none")]`. Existing `score`, `severity`, and `findings` output is unchanged, and older `RiskReport` JSON without `telemetry` remains deserializable.
+
+Telemetry fields populated in `evaluate_risk` directly from the scored `SimulationSnapshot`:
+
+| Field | Type | Source / semantics |
+| --- | --- | --- |
+| `pre_sol_lamports` | `u64` | `snapshot.pre_sol_lamports` |
+| `post_sol_lamports` | `u64` | `snapshot.post_sol_lamports` |
+| `sol_delta_lamports` | `i128` | Exact signed `post - pre`; no overflow across full `u64` range |
+| `cpi_programs` | `Vec<String>` | Distinct nested CPI program IDs in first-seen order |
+| `instruction_count` | `usize` | Number of top-level instructions in the snapshot |
+
+**Delivered — SDK Contract (`sdk/`):**
+
+- Added exported `RiskTelemetry` interface and optional `telemetry?: RiskTelemetry` on `RiskReport` in `sdk/src/types.ts`; re-exported from `sdk/src/index.ts`.
+- `sdk/src/client.ts` validates telemetry when present (non-negative integer lamports/counts, signed integer delta, string array of CPI programs) and accepts responses that omit `telemetry` entirely for backward compatibility.
+- `sdk/test/client.test.mjs`: added tests verifying `RiskReport` parsing with and without telemetry, plus rejection of malformed telemetry.
+
+**Delivered — Next.js Inspector UI (`web/components/RiskReportPanel.tsx`):**
+
+- Renders a compact **Simulation Telemetry** panel only when `report.telemetry` is present.
+- **SOL Balance Diff:** Pre SOL, Post SOL, and signed Delta, formatted to 4 decimal places from exact lamport integers (BigInt for safe integers) with `+` on positive deltas; delta is red when negative, green when positive, and muted when zero.
+- **Nested CPI Programs:** monospace chips for each program ID, or `None detected` when empty.
+- **Instruction Count:** badge in the panel header.
+- Existing score bar, severity badge, findings list, error banners, honest-UX disclosure, and safe React text rendering remain intact; no `dangerouslySetInnerHTML`.
+
+**Verification evidence:**
+
+| Check | Working directory | Command | Result |
+| --- | --- | --- | --- |
+| Engine tests | `engine/` | `cargo test --locked --all-targets` | Pass — 105 tests (lib 16, decoder 29, json_api 16, risk_engine 40, rpc 4), 0 failed, exit 0 |
+| SDK tests | `sdk/` | `pnpm test` | Pass — 25 tests, 0 failed |
+| Web typecheck | `web/` | `pnpm typecheck` | Pass — exit 0 |
+| Web build | `web/` | `pnpm build` | Pass — Next.js production build succeeded |
+| Forbidden construct scan | repository root | PowerShell `Select-String` over `engine/src/*.rs` for `unsafe`, `.unwrap(`, `.expect(`, `panic!`, `unreachable!`, `todo!`, `unimplemented!` | Pass — no matches |
+
+**Security checks:**
+
+- No `dangerouslySetInnerHTML` usage; all telemetry strings render as escaped React text.
+- No logging or display of `X-API-Key` or `SOLANA_RPC_URL`.
+- `gateway/` untouched; no new external crates or npm packages.
+
+**Known limitations / remaining (for next phase):**
+
+- **Live Devnet E2E test:** No live Devnet/Mainnet RPC smoke test has been executed; all RPC tests use a local mock server.
+- **JS number precision:** `RiskTelemetry` uses JSON numbers (consistent with existing SDK contracts); lamport values above `Number.MAX_SAFE_INTEGER` may lose precision after JSON parsing. The UI formats safe integers with exact lamport-to-SOL integer math.
+- **UI automation:** No browser end-to-end or React component test runner exists in `web/`; UI verification is typecheck and production build only.
+- **Address Lookup Table contents:** Versioned v0 messages parse structurally, but LUT account data is not loaded; instruction references to lookup-table accounts return `unresolved_lookup_account`.
+- Gateway rate limiting remains in-memory per instance; no distributed rate limiting, metrics, tracing, or alerting.
+- Dodo Payments test-mode integration and hosted URL verification remain outstanding.
+- Branch committed locally only (`feat/sg-m008-2-inspector-ui`); not merged to `main` and not pushed to `origin`.
 
 ## Update protocol
 

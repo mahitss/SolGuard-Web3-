@@ -34,7 +34,7 @@ pub use rules::{
 };
 pub use types::{
     AuthorityType, ClosedAccount, CpiCall, EvaluateRequest, InstructionSummary, RiskFinding,
-    RiskReport, RiskSeverity, SimulationSnapshot,
+    RiskReport, RiskSeverity, RiskTelemetry, SimulationSnapshot,
 };
 
 /// Service identifier returned by the engine health placeholder.

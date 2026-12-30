@@ -145,6 +145,25 @@ pub struct RiskFinding {
     pub reason: String,
 }
 
+/// Optional simulation telemetry attached to a [`RiskReport`].
+///
+/// Every field is additive and optional on [`RiskReport`] so older clients
+/// that only consume `score`, `severity`, and `findings` keep working.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RiskTelemetry {
+    /// Signer SOL balance before simulation, in lamports.
+    pub pre_sol_lamports: u64,
+    /// Signer SOL balance after simulation, in lamports.
+    pub post_sol_lamports: u64,
+    /// Signed change in the signer SOL balance (`post - pre`), in lamports.
+    pub sol_delta_lamports: i128,
+    /// Distinct nested CPI program IDs observed in the snapshot, in first-seen
+    /// order.
+    pub cpi_programs: Vec<String>,
+    /// Number of top-level instructions in the snapshot.
+    pub instruction_count: usize,
+}
+
 /// Deterministic outcome of evaluating a [`SimulationSnapshot`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RiskReport {
@@ -154,6 +173,10 @@ pub struct RiskReport {
     pub severity: RiskSeverity,
     /// Findings in rule-evaluation order.
     pub findings: Vec<RiskFinding>,
+    /// Optional simulation telemetry from the evaluated snapshot. Omitted from
+    /// JSON when absent so older response shapes remain valid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub telemetry: Option<RiskTelemetry>,
 }
 
 #[cfg(test)]

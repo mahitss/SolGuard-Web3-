@@ -159,6 +159,130 @@ function ErrorState({
   );
 }
 
+function formatSol(lamports: number, showSign = false): string {
+  if (!Number.isFinite(lamports)) {
+    return "0.0000 SOL";
+  }
+  const truncated = Math.trunc(lamports);
+  const sign = truncated < 0 ? "-" : showSign && truncated > 0 ? "+" : "";
+  const absolute = Math.abs(truncated);
+
+  if (!Number.isSafeInteger(truncated)) {
+    const whole = Math.floor(absolute / 1_000_000_000);
+    const fraction = String(
+      Math.floor((absolute % 1_000_000_000) / 100_000),
+    ).padStart(4, "0");
+    return `${sign}${whole}.${fraction} SOL`;
+  }
+
+  const value = BigInt(absolute);
+  const whole = value / 1_000_000_000n;
+  const fraction = (value % 1_000_000_000n)
+    .toString()
+    .padStart(9, "0")
+    .slice(0, 4);
+  return `${sign}${whole.toString()}.${fraction} SOL`;
+}
+
+function TelemetryPanel({
+  telemetry,
+}: {
+  telemetry: NonNullable<RiskReport["telemetry"]>;
+}) {
+  const delta = telemetry.sol_delta_lamports;
+  const deltaClass =
+    delta < 0
+      ? "text-red-300"
+      : delta > 0
+        ? "text-emerald-300"
+        : "text-slate-400";
+  const instructionLabel =
+    telemetry.instruction_count === 1 ? "instruction" : "instructions";
+
+  return (
+    <section
+      aria-labelledby="telemetry-heading"
+      className="rounded-xl border border-slate-800 bg-slate-950/60 p-5"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h3
+            id="telemetry-heading"
+            className="text-sm font-semibold text-slate-200"
+          >
+            Simulation Telemetry
+          </h3>
+          <p className="mt-0.5 text-xs text-slate-500">
+            Pre/post SOL balances and nested CPI program IDs from the evaluated
+            snapshot.
+          </p>
+        </div>
+        <span
+          className="shrink-0 rounded-full border border-slate-700 bg-slate-900 px-2.5 py-0.5 font-mono text-xs text-slate-300"
+          title={`${telemetry.instruction_count} ${instructionLabel}`}
+        >
+          {telemetry.instruction_count} {instructionLabel}
+        </span>
+      </div>
+
+      <dl className="mt-4 grid gap-3 sm:grid-cols-3">
+        <div className="min-w-0 rounded-lg border border-slate-800 bg-slate-900/50 p-3">
+          <dt className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+            Pre SOL
+          </dt>
+          <dd
+            className="mt-1 break-all font-mono text-sm text-slate-200"
+            title={`${telemetry.pre_sol_lamports} lamports`}
+          >
+            {formatSol(telemetry.pre_sol_lamports)}
+          </dd>
+        </div>
+        <div className="min-w-0 rounded-lg border border-slate-800 bg-slate-900/50 p-3">
+          <dt className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+            Post SOL
+          </dt>
+          <dd
+            className="mt-1 break-all font-mono text-sm text-slate-200"
+            title={`${telemetry.post_sol_lamports} lamports`}
+          >
+            {formatSol(telemetry.post_sol_lamports)}
+          </dd>
+        </div>
+        <div className="min-w-0 rounded-lg border border-slate-800 bg-slate-900/50 p-3">
+          <dt className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+            SOL Balance Delta
+          </dt>
+          <dd
+            className={`mt-1 break-all font-mono text-sm font-semibold ${deltaClass}`}
+            title={`${delta} lamports`}
+          >
+            {formatSol(delta, true)}
+          </dd>
+        </div>
+      </dl>
+
+      <div className="mt-4">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+          Nested CPI Programs
+        </p>
+        {telemetry.cpi_programs.length === 0 ? (
+          <p className="mt-2 text-xs text-slate-500">None detected</p>
+        ) : (
+          <ul className="mt-2 flex flex-wrap gap-2">
+            {telemetry.cpi_programs.map((programId, index) => (
+              <li key={`${programId}-${index}`} className="min-w-0 max-w-full">
+                <code className="block break-all rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-[11px] text-sky-300">
+                  {programId}
+                </code>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </section>
+  );
+}
+
 function ReportState({ report }: { report: RiskReport }) {
   const clampedScore = Math.min(100, Math.max(0, report.score));
   const findingCount = report.findings.length;
@@ -205,6 +329,8 @@ function ReportState({ report }: { report: RiskReport }) {
           </div>
         </div>
       </div>
+
+      {report.telemetry ? <TelemetryPanel telemetry={report.telemetry} /> : null}
 
       <div>
         <div className="mb-3 flex items-center justify-between gap-3">

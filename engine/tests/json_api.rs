@@ -606,3 +606,34 @@ fn http_server_auth_is_disabled_when_engine_token_is_empty() {
     let report: RiskReport = serde_json::from_slice(&body).expect("response must be a RiskReport");
     assert_eq!(report.score, 70);
 }
+
+#[test]
+fn risk_report_json_includes_optional_telemetry_and_accepts_legacy_shape() {
+    let request = clean_request();
+    let report = evaluate_request(&request);
+    let telemetry = report.telemetry.as_ref().expect("telemetry is populated");
+    assert_eq!(telemetry.pre_sol_lamports, 1_000_000_000);
+    assert_eq!(telemetry.post_sol_lamports, 999_999_000);
+    assert_eq!(telemetry.sol_delta_lamports, -1_000);
+    assert_eq!(telemetry.cpi_programs, vec![VERIFIED.to_owned()]);
+    assert_eq!(telemetry.instruction_count, 5);
+
+    let encoded = serde_json::to_value(&report).expect("serialize report");
+    assert_eq!(encoded["score"], 0);
+    assert_eq!(encoded["telemetry"]["pre_sol_lamports"], 1_000_000_000_u64);
+    assert_eq!(encoded["telemetry"]["post_sol_lamports"], 999_999_000_u64);
+    assert_eq!(encoded["telemetry"]["sol_delta_lamports"], -1_000);
+    assert_eq!(encoded["telemetry"]["cpi_programs"][0], VERIFIED);
+    assert_eq!(encoded["telemetry"]["instruction_count"], 5);
+
+    let legacy: RiskReport = serde_json::from_str(
+        r#"{"score":0,"severity":"Safe","findings":[]}"#,
+    )
+    .expect("legacy report without telemetry must deserialize");
+    assert!(legacy.telemetry.is_none());
+    let legacy_encoded = serde_json::to_value(&legacy).expect("serialize legacy report");
+    assert!(
+        legacy_encoded.get("telemetry").is_none(),
+        "absent telemetry must be omitted from JSON"
+    );
+}

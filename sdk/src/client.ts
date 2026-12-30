@@ -5,6 +5,7 @@ import type {
   RiskFinding,
   RiskReport,
   RiskSeverity,
+  RiskTelemetry,
 } from "./types.ts";
 
 export const DEFAULT_GATEWAY_URL = "http://127.0.0.1:8080";
@@ -130,6 +131,33 @@ function isRiskFinding(value: unknown): value is RiskFinding {
   );
 }
 
+function isNonNegativeInteger(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isFinite(value) &&
+    Number.isInteger(value) &&
+    value >= 0
+  );
+}
+
+function isSignedInteger(value: unknown): value is number {
+  return (
+    typeof value === "number" && Number.isFinite(value) && Number.isInteger(value)
+  );
+}
+
+function isRiskTelemetry(value: unknown): value is RiskTelemetry {
+  return (
+    isRecord(value) &&
+    isNonNegativeInteger(value.pre_sol_lamports) &&
+    isNonNegativeInteger(value.post_sol_lamports) &&
+    isSignedInteger(value.sol_delta_lamports) &&
+    Array.isArray(value.cpi_programs) &&
+    value.cpi_programs.every((programId) => typeof programId === "string") &&
+    isNonNegativeInteger(value.instruction_count)
+  );
+}
+
 function isRiskReport(value: unknown): value is RiskReport {
   return (
     isRecord(value) &&
@@ -140,7 +168,8 @@ function isRiskReport(value: unknown): value is RiskReport {
     typeof value.severity === "string" &&
     RISK_SEVERITIES.has(value.severity) &&
     Array.isArray(value.findings) &&
-    value.findings.every(isRiskFinding)
+    value.findings.every(isRiskFinding) &&
+    (value.telemetry === undefined || isRiskTelemetry(value.telemetry))
   );
 }
 

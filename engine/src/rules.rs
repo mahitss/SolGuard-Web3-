@@ -13,7 +13,9 @@
 //!   evidence and skipped rather than guessed. No arithmetic here can overflow
 //!   or panic on malformed input.
 
-use crate::types::{RiskFinding, RiskReport, RiskSeverity, SimulationSnapshot};
+use crate::types::{
+    RiskFinding, RiskReport, RiskSeverity, RiskTelemetry, SimulationSnapshot,
+};
 
 /// Maximum risk score emitted by [`evaluate_risk`].
 pub const MAX_RISK_SCORE: u8 = 100;
@@ -122,6 +124,28 @@ pub fn evaluate_risk(snapshot: &SimulationSnapshot, allowlist: &[&str]) -> RiskR
         score,
         severity: RiskSeverity::from_score(score),
         findings,
+        telemetry: Some(build_telemetry(snapshot)),
+    }
+}
+
+/// Builds additive simulation telemetry directly from the evaluated snapshot.
+///
+/// The SOL delta uses `i128` so `post - pre` is exact for any pair of `u64`
+/// lamport balances and cannot overflow. CPI program IDs are deduplicated in
+/// first-seen order.
+fn build_telemetry(snapshot: &SimulationSnapshot) -> RiskTelemetry {
+    let mut cpi_programs = Vec::new();
+    for cpi in &snapshot.cpi_calls {
+        push_unique(&mut cpi_programs, cpi.program_id.clone());
+    }
+
+    RiskTelemetry {
+        pre_sol_lamports: snapshot.pre_sol_lamports,
+        post_sol_lamports: snapshot.post_sol_lamports,
+        sol_delta_lamports: i128::from(snapshot.post_sol_lamports)
+            - i128::from(snapshot.pre_sol_lamports),
+        cpi_programs,
+        instruction_count: snapshot.instructions.len(),
     }
 }
 
