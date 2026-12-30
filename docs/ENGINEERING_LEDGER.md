@@ -26,7 +26,7 @@ This ledger records milestone decisions, status, and verification evidence under
 | SG-M007.2 | Merge SG-M007.1 + Optional simulate_rpc Flag in SDK & Web Console | Complete (merged into local `main` at `ee5c708`) |
 | SG-M008.1 | Merge SG-M007.2 + Token-2022 / Deep Threat Rules & RPC Inner-CPI Extraction | Complete (fast-forward merged into local `main` at `0105577`) |
 | SG-M008.2 | Merge SG-M008.1 + Additive RiskReport Telemetry & Balance Diff / CPI Inspector UI | Complete (fast-forward merged into local `main` at `4be27e2`) |
-| SG-M009.1 | Merge SG-M008.2 + v0 Address Lookup Table Resolution via RPC (`getMultipleAccounts`) | Complete (committed on `feat/sg-m009-1-lut-resolution`, not merged, not pushed) |
+| SG-M009.1 | Merge SG-M008.2 + v0 Address Lookup Table Resolution via RPC (`getMultipleAccounts`) | Complete (fast-forward merged into `main` at `b029402` and pushed) |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 
@@ -888,7 +888,7 @@ Total score remains capped at 100 via `saturating_add` + `.min(100)`; every rule
 
 ## SG-M008.2 — Merge SG-M008.1 + Additive RiskReport Telemetry & Balance Diff / CPI Inspector UI
 
-**Status:** Complete (fast-forward merged into local `main` at `4be27e2`, not pushed)
+**Status:** Complete (fast-forward merged into `main` at `4be27e2` and pushed)
 
 **Date:** 2026-12-30
 
@@ -948,15 +948,15 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 - **Address Lookup Table contents:** Versioned v0 messages parse structurally, but LUT account data is not loaded; instruction references to lookup-table accounts return `unresolved_lookup_account`.
 - Gateway rate limiting remains in-memory per instance; no distributed rate limiting, metrics, tracing, or alerting.
 - Dodo Payments test-mode integration and hosted URL verification remain outstanding.
-- Branch merged into local `main` at `4be27e2` only; not pushed to `origin`.
+- Branch merged into `main` at `4be27e2` and pushed to `origin`.
 
 ## SG-M009.1 — Merge SG-M008.2 + v0 Address Lookup Table Resolution via RPC (`getMultipleAccounts`)
 
-**Status:** Complete (committed on `feat/sg-m009-1-lut-resolution`, not merged, not pushed)
+**Status:** Complete (fast-forward merged into `main` at `b029402` and pushed)
 
 **Date:** 2026-12-30
 
-**Branch:** `feat/sg-m009-1-lut-resolution` created from local `main` at `4be27e2` after fast-forward merging SG-M008.2.
+**Branch:** `feat/sg-m009-1-lut-resolution` created from local `main` at `4be27e2` after fast-forward merging SG-M008.2; fast-forward merged into `main` at `b029402` and pushed.
 
 **Scope:** `engine/src/decoder.rs`, `engine/src/rpc.rs`, `engine/src/main.rs`, `engine/src/lib.rs`, `engine/tests/decoder.rs`, `engine/tests/rpc.rs`, and `docs/ENGINEERING_LEDGER.md`. `gateway/`, `sdk/`, and `web/` were not modified. No new external Rust crates were added.
 
@@ -999,7 +999,7 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 - Lookup table header fields (account type, deactivation slot, authority) are length-checked and skipped, not semantically validated; deactivated lookup tables are not rejected separately.
 - `getMultipleAccounts` is only used for v0 lookup resolution when `simulate_rpc: true`; offline mode intentionally remains `unresolved_lookup_account`.
 - Existing gateway in-memory rate limiting, distributed observability, UI automation, and Dodo Payments verification items remain outstanding.
-- Branch committed locally only (`feat/sg-m009-1-lut-resolution`); not merged to `main` and not pushed to `origin`.
+- Branch merged into `main` at `b029402` and pushed to `origin`.
 
 ## Update protocol
 
