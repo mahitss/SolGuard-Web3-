@@ -35,7 +35,7 @@ This ledger records milestone decisions, status, and verification evidence under
 | SG-M012.1 | Tier-Aware Gateway Rate Limits, SDK `billingStatus()` & Live Console Plan Lookup | Complete (fast-forward merged into `main` at `8990498` and pushed to `origin/main`) |
 | SG-M013.1 | Merge SG-M012.1 + Embedded Idempotent Billing Migration, Opt-In `AUTO_MIGRATE` & Build-Tagged PostgreSQL Integration Suite | Complete (fast-forward merged into `main` at `1296e68` and pushed to `origin/main`) |
 | SG-M013.2 | Merge SG-M013.1 + PostgreSQL Advisory Lock & `schema_migrations` Ledger + GitHub Actions CI with Live Postgres | Complete (fast-forward merged into `main` at `9824edc` and pushed to `origin/main`) |
-| SG-M014.1 | Zero-Dependency Prometheus `/metrics` Endpoint & Optional `METRICS_AUTH_TOKEN` | Complete (local commit on `feat/sg-m014-1-gateway-metrics`; pending merge/push) |
+| SG-M014.1 | Zero-Dependency Prometheus `/metrics` Endpoint & Optional `METRICS_AUTH_TOKEN` | Complete (fast-forward merged into `main` at `aa0534d` and pushed to `origin/main`) |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 
@@ -1507,7 +1507,7 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 
 ## SG-M014.1 - Zero-Dependency Prometheus `/metrics` Endpoint & Optional `METRICS_AUTH_TOKEN`
 
-**Status:** Complete (local commit on `feat/sg-m014-1-gateway-metrics`; pending merge/push)
+**Status:** Complete (fast-forward merged into `main` at `aa0534d` and pushed to `origin/main`)
 
 **Date:** 2026-12-31
 
@@ -1560,7 +1560,7 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 - Metrics are process-local and reset on gateway restart; multi-replica deployments require external scraping aggregation.
 - No Prometheus `/metrics` scrape timeout or request-size body limit is needed for GET-only endpoint, and non-GET remains 405.
 - Authentication remains a single shared token; rotation requires restart.
-- Branch state: `feat/sg-m014-1-gateway-metrics` has not been merged or pushed.
+- Branch state: `feat/sg-m014-1-gateway-metrics` was fast-forward merged into `main` at `aa0534d`, and `main` was pushed to `origin/main`.
 
 ## Update protocol
 
