@@ -31,7 +31,7 @@ This ledger records milestone decisions, status, and verification evidence under
 | SG-M010.1 | Deactivated LUT Rejection, Token-2022 Sensitive-Action Rule, Optional Token Balance Diffs & UI | Complete (fast-forward merged into `main` at `1029f20`; pushed to `origin/main` as part of SG-M010.2 at `2478767`) |
 | SG-M010.2 | RPC-Derived SPL Token Balance Diffs | Complete (fast-forward merged into `main` at `2478767` and pushed to `origin/main`) |
 | SG-M011.1 | Merge SG-M010.2 + Dodo Payments Test-Mode Webhook (HMAC-SHA256, Idempotent In-Memory Events) & Pricing/Upgrade UI | Complete (fast-forward merged into `main` at `ac71d0c` and pushed to `origin/main`) |
-| SG-M011.2 | Durable Billing Store Abstraction, Optional PostgreSQL Persistence & Authenticated Entitlement Status | Complete (local branch `feat/sg-m011-2-billing-persistence`; not merged or pushed) |
+| SG-M011.2 | Durable Billing Store Abstraction, Optional PostgreSQL Persistence & Authenticated Entitlement Status | Complete (fast-forward merged into `main` at `1f6f4c1` and pushed to `origin/main`) |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 
@@ -1247,7 +1247,7 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 
 ## SG-M011.2 - Durable Billing Store Abstraction, Optional PostgreSQL Persistence & Authenticated Entitlement Status
 
-**Status:** Complete (local feature branch `feat/sg-m011-2-billing-persistence`; not merged or pushed)
+**Status:** Complete (fast-forward merged into `main` at `1f6f4c1` and pushed to `origin/main`)
 
 **Date:** 2026-12-30
 
@@ -1301,7 +1301,7 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 - **Migration execution:** `gateway/migrations/001_billing.sql` must be applied manually or by deployment tooling before setting `DATABASE_URL`; the gateway does not run migrations at startup.
 - **Entitlement enforcement:** Pro entitlements are persisted and queryable but not yet enforced by gateway rate limits, API quotas, or RPC priority.
 - **PII-derived account identifiers:** Account IDs come from webhook payload identifiers (`account_id`/`customer_id`); real Dodo payload field mapping should be confirmed against live test-mode deliveries.
-- **Branch state:** `feat/sg-m011-2-billing-persistence` is local only; it has not been merged into `main` or pushed to `origin`.
+- **Branch state:** `feat/sg-m011-2-billing-persistence` was pushed to `origin` and fast-forward merged into `main` at `1f6f4c1`; `main` was pushed to `origin/main`.
 
 ## Update protocol
 
