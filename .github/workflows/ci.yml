@@ -139,3 +139,95 @@ jobs:
 
       - name: Run web console E2E tests
         run: pnpm test:e2e
+
+  smoke:
+    name: Gateway smoke test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Go toolchain
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: gateway/go.mod
+          cache: false
+
+      - name: Build engine (debug)
+        working-directory: engine
+        run: cargo build --locked
+
+      - name: Build gateway
+        working-directory: gateway
+        run: go build -o solguard-gateway .
+
+      - name: Run smoke tests against localhost
+        env:
+          ENGINE_PORT: "18180"
+          GATEWAY_PORT: "18181"
+        run: |
+          set -euo pipefail
+
+          # Ephemeral CI-only tokens (never repository secrets, never committed).
+          export ENGINE_AUTH_TOKEN="ci-smoke-engine-$(openssl rand -hex 12)"
+          export API_KEY="ci-smoke-api-key-$(openssl rand -hex 12)"
+          export API_KEY_SHA256
+          API_KEY_SHA256="$(printf '%s' "$API_KEY" | sha256sum | awk '{print $1}')"
+          export METRICS_AUTH_TOKEN="ci-smoke-metrics-$(openssl rand -hex 12)"
+
+          ENGINE_BIN="./engine/target/debug/solguard-engine"
+          GATEWAY_BIN="./gateway/solguard-gateway"
+          ENGINE_URL="http://127.0.0.1:${ENGINE_PORT}"
+          GATEWAY_URL="http://127.0.0.1:${GATEWAY_PORT}"
+
+          cleanup() {
+            kill "${ENGINE_PID:-}" "${GATEWAY_PID:-}" 2>/dev/null || true
+            wait "${ENGINE_PID:-}" "${GATEWAY_PID:-}" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+
+          # Start engine.
+          "${ENGINE_BIN}" --serve "127.0.0.1:${ENGINE_PORT}" >/tmp/smoke-engine.log 2>&1 &
+          ENGINE_PID=$!
+
+          # Start gateway with throwaway auth/metrics tokens enabled.
+          ENGINE_URL="${ENGINE_URL}" \
+          PORT="${GATEWAY_PORT}" \
+          API_KEYS_SHA256="${API_KEY_SHA256}" \
+          METRICS_AUTH_TOKEN="${METRICS_AUTH_TOKEN}" \
+          "${GATEWAY_BIN}" >/tmp/smoke-gateway.log 2>&1 &
+          GATEWAY_PID=$!
+
+          # Wait until the gateway reports engine=ok (engine reachable).
+          for i in $(seq 1 60); do
+            if response="$(curl -sf "${GATEWAY_URL}/health" 2>/dev/null)"; then
+              if echo "${response}" | grep -q '"engine":"ok"'; then
+                break
+              fi
+            fi
+            sleep 1
+          done
+          if ! curl -sf "${GATEWAY_URL}/health" >/dev/null 2>&1; then
+            echo "SMOKE FAIL: gateway did not become healthy." >&2
+            cat /tmp/smoke-engine.log /tmp/smoke-gateway.log >&2 || true
+            exit 1
+          fi
+
+          # Run the 6-check smoke harness with API key and metrics token.
+          ./scripts/smoke.sh \
+            --gateway-url "${GATEWAY_URL}" \
+            --api-key "${API_KEY}" \
+            --metrics-token "${METRICS_AUTH_TOKEN}"
+
+          # Confirm GET /metrics returns 401 without the metrics token.
+          code="$(curl -s -o /dev/null -w "%{http_code}" "${GATEWAY_URL}/metrics")"
+          if [ "${code}" != "401" ]; then
+            echo "SMOKE FAIL: GET /metrics without token returned ${code}, expected 401." >&2
+            exit 1
+          fi
+          echo "[PASS] GET /metrics without token -> 401"

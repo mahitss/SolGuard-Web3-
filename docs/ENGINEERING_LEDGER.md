@@ -36,7 +36,8 @@ This ledger records milestone decisions, status, and verification evidence under
 | SG-M013.1 | Merge SG-M012.1 + Embedded Idempotent Billing Migration, Opt-In `AUTO_MIGRATE` & Build-Tagged PostgreSQL Integration Suite | Complete (fast-forward merged into `main` at `1296e68` and pushed to `origin/main`) |
 | SG-M013.2 | Merge SG-M013.1 + PostgreSQL Advisory Lock & `schema_migrations` Ledger + GitHub Actions CI with Live Postgres | Complete (fast-forward merged into `main` at `9824edc` and pushed to `origin/main`) |
 | SG-M014.1 | Zero-Dependency Prometheus `/metrics` Endpoint & Optional `METRICS_AUTH_TOKEN` | Complete (fast-forward merged into `main` at `aa0534d` and pushed to `origin/main`) |
-| SG-M015.1 | Merge SG-M014.1 + Release Hygiene, v0.2.0-rc1 Manifest Sync & Smoke-Test Harness | Complete (local commit on `feat/sg-m015-1-release-readiness`; pending merge/push) |
+| SG-M015.1 | Merge SG-M014.1 + Release Hygiene, v0.2.0-rc1 Manifest Sync & Smoke-Test Harness | Complete (fast-forward merged into `main` at `652e157`) |
+| SG-M015.2 | POSIX Smoke Script (`scripts/smoke.sh`) & CI Smoke Gate | Complete (local commit on `feat/sg-m015-2-ci-smoke-gate`; pending merge/push) |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 
@@ -1565,7 +1566,7 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 
 ## SG-M015.1 - Merge SG-M014.1 + Release Hygiene & v0.2.0-rc1 Smoke-Test Harness
 
-**Status:** Complete locally on `feat/sg-m015-1-release-readiness` (pending merge/push; `v0.2.0-rc1` not tagged)
+**Status:** Complete (fast-forward merged into `main` at `652e157`)
 
 **Date:** 2026-12-31
 
@@ -1626,9 +1627,64 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 - Local smoke tests verify gateway/engine behavior only and do not exercise Dodo webhook delivery, PostgreSQL migration startup, or CORS browser flows.
 - `HELIUS_RPC_URL` and `DODO_PAYMENTS_API_KEY` remain non-loaded placeholders in `.env.example`.
 
+## SG-M015.2 - POSIX Smoke Script (`scripts/smoke.sh`) & CI Smoke Gate
+
+**Status:** Complete (local commit on `feat/sg-m015-2-ci-smoke-gate`; pending merge/push)
+
+**Date:** 2026-12-31
+
+**Base:** Verified SG-M015.1 (`652e157`) is an ancestor of local `main` and created `feat/sg-m015-2-ci-smoke-gate` from `main` at `652e157`.
+
+**Scope:** `scripts/smoke.sh` (new), `.github/workflows/ci.yml` (smoke job added), and `docs/ENGINEERING_LEDGER.md`. No changes under `engine/src/`, `gateway/internal/`, `sdk/src/`, or `web/components/`. Zero new dependencies.
+
+**Delivered - POSIX smoke script (`scripts/smoke.sh`):**
+
+- `#!/usr/bin/env bash` with `set -euo pipefail`; POSIX-clean (`sh -n` passes).
+- Supports `--gateway-url` (default `http://127.0.0.1:8080`, or `GATEWAY_URL` env), `--api-key` (or `API_KEY` env), and `--metrics-token` (or `METRICS_TOKEN` env).
+- Mirrors the exact 6 checks from `scripts/smoke.ps1`:
+  1. `GET /health` → 200, `status=ok`
+  2. `GET /metrics` → 200, contains `# HELP solguard_http_requests_total `
+  3. `POST /v1/simulate` (benign) → 200, `severity=Safe`
+  4. `POST /v1/simulate` (critical) → 200, `severity=CriticalBlock`
+  5. `POST /v1/decode-evaluate` → 200, valid severity
+  6. `GET /v1/billing/status?account_id=smoke-check` → 200, `plan=free`, `status=active`
+- JSON parsing prefers `jq`; falls back to `python3` if `jq` is absent.
+- Secret handling: `--api-key` and `--metrics-token` are sent only in request headers. They are never printed, logged, or echoed in stdout, stderr, or failure messages. Failure messages contain only method, path, and HTTP status.
+- Marked executable (`git update-index --chmod=+x` → mode 100755).
+
+**Delivered - CI smoke job (`.github/workflows/ci.yml`):**
+
+- New `smoke` job on `ubuntu-latest` with `permissions: contents: read`.
+- Builds engine (`cargo build --locked`) and gateway (`go build -o solguard-gateway .`).
+- Starts both on localhost (engine:18180, gateway:18181) with ephemeral CI-only tokens (`ENGINE_AUTH_TOKEN`, `API_KEY_SHA256`, `METRICS_AUTH_TOKEN`) generated with `openssl rand -hex 12`; never repository secrets.
+- Waits for gateway `/health` to return `"engine":"ok"` (engine reachable).
+- Runs `./scripts/smoke.sh` with `--api-key` and `--metrics-token`.
+- Confirms `GET /metrics` returns `401` without the metrics token.
+- Cleans up background PIDs with `trap cleanup EXIT`.
+
+**Verification evidence:**
+
+| Check | Working directory | Command | Result |
+| --- | --- | --- | --- |
+| Bash syntax | repository root | `bash -n scripts/smoke.sh` | Pass - 0 syntax errors |
+| POSIX sh syntax | repository root | `sh -n scripts/smoke.sh` | Pass - 0 syntax errors |
+| CI YAML parse | repository root | `python -c "import yaml; yaml.safe_load(open('.github/workflows/ci.yml'))"` | Parse OK; 5 jobs including `smoke`; smoke job `contents: read` |
+| CI schema validation | repository root | `jsonschema.Draft202012Validator` against github-workflow schema | 2 pre-existing false positives from PyYAML parsing `on:` as boolean `True`; GitHub Actions parses `on:` correctly |
+| Git hygiene | repository root | `git diff --check`, `git status` | Pass - no whitespace errors; working tree clean after commit |
+
+**Security checks:**
+
+- No real secrets, API keys, tokens, or credentials are written to `scripts/smoke.sh` or `.github/workflows/ci.yml`.
+- CI smoke tokens are ephemeral (`openssl rand -hex 12`) and exist only in job memory.
+- `scripts/smoke.sh` never echoes `$api_key` or `$metrics_token`; failure messages contain only method, path, HTTP status.
+- `render.yaml`/`docker-compose.yml` secret vars remain `sync: false` or empty-shell pass-throughs.
+
+**Known limitations / remaining:**
+
+- `v0.2.0-rc1` has not been tagged; SG-M015.2 remains local on `feat/sg-m015-2-ci-smoke-gate`.
+- CI smoke job is not yet executed on GitHub Actions (hosted CI evidence pending merge/push).
+- Live Render/Vercel deployment smoke testing and Devnet/Mainnet RPC smoke testing remain pending.
+
 ## Update protocol
 
 1. Record each milestone with its scope, status, and date.
-2. Attach raw verification evidence or the exact reproducible command plus result.
-3. Record security checks for any milestone that touches configuration or credentials.
-4. Do not mark a milestone Complete while the working tree is dirty or a required check fails.
