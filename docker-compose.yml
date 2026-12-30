@@ -1,3 +1,5 @@
+# NEXT_PUBLIC_GATEWAY_URL and NEXT_PUBLIC_DODO_CHECKOUT_URL are build-time
+# Vercel variables for web/; no web container is defined in this local stack.
 services:
   engine:
     build:
@@ -5,6 +7,7 @@ services:
       dockerfile: Dockerfile
     environment:
       ENGINE_AUTH_TOKEN: "${ENGINE_AUTH_TOKEN:-}"
+      SOLANA_RPC_URL: "${SOLANA_RPC_URL:-}"
     expose:
       - "8080"
     networks:
@@ -28,6 +31,11 @@ services:
       ALLOWED_ORIGIN: "${ALLOWED_ORIGIN:-}"
       RATE_LIMIT_REQUESTS: "${RATE_LIMIT_REQUESTS:-}"
       RATE_LIMIT_WINDOW: "${RATE_LIMIT_WINDOW:-}"
+      PRO_RATE_LIMIT_REQUESTS: "${PRO_RATE_LIMIT_REQUESTS:-300}"
+      DATABASE_URL: "${DATABASE_URL:-}"
+      AUTO_MIGRATE: "${AUTO_MIGRATE:-false}"
+      DODO_PAYMENTS_WEBHOOK_SECRET: "${DODO_PAYMENTS_WEBHOOK_SECRET:-}"
+      METRICS_AUTH_TOKEN: "${METRICS_AUTH_TOKEN:-}"
     ports:
       - "8080:8080"
     depends_on:

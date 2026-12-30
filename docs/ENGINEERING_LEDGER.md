@@ -36,6 +36,7 @@ This ledger records milestone decisions, status, and verification evidence under
 | SG-M013.1 | Merge SG-M012.1 + Embedded Idempotent Billing Migration, Opt-In `AUTO_MIGRATE` & Build-Tagged PostgreSQL Integration Suite | Complete (fast-forward merged into `main` at `1296e68` and pushed to `origin/main`) |
 | SG-M013.2 | Merge SG-M013.1 + PostgreSQL Advisory Lock & `schema_migrations` Ledger + GitHub Actions CI with Live Postgres | Complete (fast-forward merged into `main` at `9824edc` and pushed to `origin/main`) |
 | SG-M014.1 | Zero-Dependency Prometheus `/metrics` Endpoint & Optional `METRICS_AUTH_TOKEN` | Complete (fast-forward merged into `main` at `aa0534d` and pushed to `origin/main`) |
+| SG-M015.1 | Merge SG-M014.1 + Release Hygiene, v0.2.0-rc1 Manifest Sync & Smoke-Test Harness | Complete (local commit on `feat/sg-m015-1-release-readiness`; pending merge/push) |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 
@@ -1543,7 +1544,7 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 
 | Check | Working directory | Command | Result |
 | --- | --- | --- | --- |
-| Gateway tests | `gateway/` | `go test -count=1 -v ./...` | Pass - all 6 test packages passed, 0 failures, exit 0 |
+| Gateway tests | `gateway/` | `go test -count=1 -v ./...` | Pass - all 6 test packages passed, 115 top-level tests (256 including subtests), 0 failures, exit 0 |
 | Go static analysis | `gateway/` | `go vet ./...` | Pass - exit 0, no output |
 | Scope check | repository root | `git diff --name-only` | Only `gateway/`, `.env.example`, and this ledger changed; `engine/`, `sdk/`, `web/` untouched |
 | Diff hygiene | repository root | `git diff --check` | Pass - no whitespace errors |
@@ -1561,6 +1562,69 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 - No Prometheus `/metrics` scrape timeout or request-size body limit is needed for GET-only endpoint, and non-GET remains 405.
 - Authentication remains a single shared token; rotation requires restart.
 - Branch state: `feat/sg-m014-1-gateway-metrics` was fast-forward merged into `main` at `aa0534d`, and `main` was pushed to `origin/main`.
+
+## SG-M015.1 - Merge SG-M014.1 + Release Hygiene & v0.2.0-rc1 Smoke-Test Harness
+
+**Status:** Complete locally on `feat/sg-m015-1-release-readiness` (pending merge/push; `v0.2.0-rc1` not tagged)
+
+**Date:** 2026-12-31
+
+**Base:** Verified SG-M014.1 (`aa0534d`) is an ancestor of local `main` (already fast-forward merged at `aa0534d`, ledger update at `f4bd025`) and created `feat/sg-m015-1-release-readiness` from `main` at `f4bd025`.
+
+**Scope:** `render.yaml`, `docker-compose.yml`, `scripts/smoke.ps1`, `README.md`, `.env.example`, and `docs/ENGINEERING_LEDGER.md`. No changes under `engine/src/`, `gateway/internal/`, `sdk/src/`, or `web/components/`. No new Rust crates, Go modules, or npm packages were added, and no source code or CI workflow was modified.
+
+**Delivered - manifest sync (`render.yaml`, `docker-compose.yml`):**
+
+- `render.yaml` now updates the Blueprint header to `v0.2.0-rc1` and wires optional `SOLANA_RPC_URL` (`sync: false`) on `solguard-engine`.
+- `solguard-gateway` in `render.yaml` now wires optional `DODO_PAYMENTS_WEBHOOK_SECRET` (`sync: false`), `DATABASE_URL` (`sync: false`), `AUTO_MIGRATE` (`value: "false"`), `PRO_RATE_LIMIT_REQUESTS` (`value: "300"`), and `METRICS_AUTH_TOKEN` (`sync: false`). Existing `ENGINE_URL`, `ENGINE_AUTH_TOKEN`, `ALLOWED_ORIGIN`, and `API_KEYS_SHA256` remain unchanged.
+- Added a Render comment clarifying `NEXT_PUBLIC_GATEWAY_URL` and `NEXT_PUBLIC_DODO_CHECKOUT_URL` are Vercel build-time settings, not Render service env vars.
+- `docker-compose.yml` now passes optional `SOLANA_RPC_URL` to the engine and `PRO_RATE_LIMIT_REQUESTS` (default 300), `DATABASE_URL`, `AUTO_MIGRATE` (default `false`), `DODO_PAYMENTS_WEBHOOK_SECRET`, and `METRICS_AUTH_TOKEN` pass-throughs to the gateway, with a comment that `NEXT_PUBLIC_*` variables are Vercel build-time settings. All secrets remain empty host-env pass-throughs; none are hardcoded.
+
+**Delivered - smoke-test harness (`scripts/smoke.ps1`):**
+
+- Zero-dependency PowerShell script with `-GatewayUrl` (default `http://127.0.0.1:8080`), optional `-ApiKey`, and optional `-MetricsToken`.
+- Checks: `GET /health` (200 + `status=ok`), `GET /metrics` (200 + Prometheus exposition, using `X-Metrics-Token` when supplied), benign `POST /v1/simulate` (`Safe`), critical `POST /v1/simulate` (`CriticalBlock`), `POST /v1/decode-evaluate` (200 + valid severity), and `GET /v1/billing/status?account_id=smoke-check` (200 + `plan=free`, `status=active`).
+- Accepts `-GatewayUrl` http/https only, uses a 30 s timeout, and prints only PASS/FAIL lines. `-ApiKey` and `-MetricsToken` are sent only in request headers and are never printed, logged, or included in failure messages.
+
+**Delivered - documentation sync (`README.md`, `.env.example`, ledger):**
+
+- `README.md` updated for the complete SG-M014.1 / `v0.2.0-rc1` feature set: gateway billing/PostgreSQL/migrations/rate-limit tiers/metrics endpoints, SDK `billingStatus`, web Plans & Billing, manifest environment variables, smoke script usage, CI jobs, and exact test counts:
+  - Engine: 126/126 Rust tests (`cargo test --locked --all-targets`).
+  - Gateway: 115 top-level tests / 256 including subtests across 6 packages (`go test -count=1 -v ./...`), `go vet ./...` clean, 5/5 live PostgreSQL integration tests.
+  - SDK: 29/29 unit tests.
+  - Web: typecheck, production build, and 18/18 Playwright E2E tests across desktop and mobile projects.
+- `.env.example` header updated to SG-M015.1 and stale "future integration" comments corrected for `NEXT_PUBLIC_GATEWAY_URL`, `HELIUS_RPC_URL`, and `DODO_PAYMENTS_API_KEY`; existing placeholders remain empty/commented.
+- Ledger updated with SG-M014.1 test counts and this SG-M015.1 record.
+
+**Verification evidence:**
+
+| Check | Working directory | Command | Result |
+| --- | --- | --- | --- |
+| Compose config | repository root | `docker compose config` | Pass - exit 0; engine has `SOLANA_RPC_URL`; gateway has `PRO_RATE_LIMIT_REQUESTS` default `300`, `AUTO_MIGRATE` default `false`, and optional `DATABASE_URL`, `DODO_PAYMENTS_WEBHOOK_SECRET`, `METRICS_AUTH_TOKEN` pass-throughs |
+| Render YAML + schema validation | repository root | Python `yaml.safe_load` + `jsonschema.Draft202012Validator` against `https://render.com/schema/render.yaml.json` | Pass - YAML parse OK, 2 web/free services, 0 schema validation errors; new secret vars use `sync: false`, `AUTO_MIGRATE="false"`, `PRO_RATE_LIMIT_REQUESTS="300"` |
+| PowerShell syntax check | repository root | `[System.Management.Automation.Language.Parser]::ParseFile('scripts/smoke.ps1', ...)` | Pass - 0 syntax errors (925 tokens) |
+| Live local smoke | repository root | `scripts/smoke.ps1 -GatewayUrl http://127.0.0.1:18181 -ApiKey <redacted> -MetricsToken <redacted>` against local engine + auth-enabled gateway | Pass - all 6 checks passed, exit 0; secret leak match count 0; missing metrics token failed with HTTP 401 and no secret output |
+| Engine tests | `engine/` | `cargo test --locked --all-targets` | Pass - 126 passed, 0 failed, exit 0 |
+| Gateway tests | `gateway/` | `go test -count=1 -json ./...` | Pass - 6 packages, 115 top-level tests (256 including subtests), 0 fail events |
+| SDK tests | repository root | `pnpm --filter @solguard/sdk test` | Pass - 29/29 tests, exit 0 |
+| Web counts | `web/` | Playwright spec + config review / recorded suite | 9 test cases x 2 projects (desktop, mobile) = 18/18 recorded E2E tests; typecheck/build recorded passing |
+| Scope and hygiene | repository root | `git diff --check`, `git diff --name-only`, `git status` | Pass - only manifest/docs/smoke script paths changed; no source or dependency changes; working tree clean after commit |
+
+**Security checks:**
+
+- No real secrets, API keys, tokens, database URLs, signing secrets, or RPC keys are written to `render.yaml`, `docker-compose.yml`, `.env.example`, `README.md`, or `scripts/smoke.ps1`.
+- `render.yaml` uses `sync: false` for `SOLANA_RPC_URL`, `ENGINE_AUTH_TOKEN`, `ENGINE_URL`, `ALLOWED_ORIGIN`, `API_KEYS_SHA256`, `DODO_PAYMENTS_WEBHOOK_SECRET`, `DATABASE_URL`, and `METRICS_AUTH_TOKEN`; non-secret defaults use explicit `value` entries.
+- `docker-compose.yml` passes optional secrets via empty-shell defaults only.
+- `scripts/smoke.ps1` never echoes or logs `-ApiKey` or `-MetricsToken`; 401/other failure messages contain only method, path, and HTTP status.
+- Smoke test uses only the non-sensitive `account_id=smoke-check` identifier and public/example transaction payloads.
+
+**Known limitations / remaining:**
+
+- `v0.2.0-rc1` has not been tagged, merged, or pushed; SG-M015.1 remains local on `feat/sg-m015-1-release-readiness`.
+- Live Render/Vercel deployment smoke testing and Devnet/Mainnet RPC smoke testing remain pending.
+- The smoke script targets PowerShell (`scripts/smoke.ps1`) on Windows PowerShell 5.1+ / PowerShell 7+; no bash counterpart is included.
+- Local smoke tests verify gateway/engine behavior only and do not exercise Dodo webhook delivery, PostgreSQL migration startup, or CORS browser flows.
+- `HELIUS_RPC_URL` and `DODO_PAYMENTS_API_KEY` remain non-loaded placeholders in `.env.example`.
 
 ## Update protocol
 

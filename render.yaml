@@ -1,4 +1,4 @@
-# SolGuard v0.1.0-rc1 — Render Blueprint (zero-cost Free tier)
+# SolGuard v0.2.0-rc1 — Render Blueprint (zero-cost Free tier)
 #
 # Render Free does not include private services, and Free web services cannot
 # receive private-network traffic. Both services therefore run as public Free
@@ -9,6 +9,8 @@
 # Values marked `sync: false` are prompted for on the first Blueprint sync and
 # must be filled in in the Render Dashboard. Never commit real values here.
 # Enter the same high-entropy ENGINE_AUTH_TOKEN value for both services.
+# NEXT_PUBLIC_GATEWAY_URL and NEXT_PUBLIC_DODO_CHECKOUT_URL are build-time
+# Vercel settings for web/, not environment variables on these Render services.
 
 services:
   - type: web
@@ -31,6 +33,10 @@ services:
       # health check. Must match the gateway's ENGINE_AUTH_TOKEN.
       - key: ENGINE_AUTH_TOKEN
         sync: false
+      # Optional Solana JSON-RPC endpoint for simulate_rpc enrichment. Never
+      # commit a real URL here; RPC provider URLs often embed API keys.
+      - key: SOLANA_RPC_URL
+        sync: false
 
   - type: web
     name: solguard-gateway
@@ -51,4 +57,22 @@ services:
       - key: ALLOWED_ORIGIN
         sync: false
       - key: API_KEYS_SHA256
+        sync: false
+      # Optional Dodo Payments webhook signing secret for POST /webhooks/dodo.
+      # When unset, the webhook returns 503 billing_not_configured.
+      - key: DODO_PAYMENTS_WEBHOOK_SECRET
+        sync: false
+      # Optional PostgreSQL-compatible billing store URL. When unset, the
+      # gateway uses the in-memory store; never commit a real connection string.
+      - key: DATABASE_URL
+        sync: false
+      # Apply embedded billing migrations at startup when DATABASE_URL is set.
+      - key: AUTO_MIGRATE
+        value: "false"
+      # Optional Pro-tier request limit per rate-limit window (default 300).
+      - key: PRO_RATE_LIMIT_REQUESTS
+        value: "300"
+      # Optional token protecting GET /metrics (Bearer or X-Metrics-Token).
+      # Leave unset for unauthenticated local scraping; never commit a real token.
+      - key: METRICS_AUTH_TOKEN
         sync: false
