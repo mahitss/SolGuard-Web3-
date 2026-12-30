@@ -917,6 +917,33 @@ fn parse_lookup_table_account_parses_valid_layout_and_rejects_bounds_errors() {
 }
 
 #[test]
+fn parse_lookup_table_account_validates_program_state_discriminator() {
+    let address = key(23);
+    for discriminator in [0u32, 2u32] {
+        let mut data = vec![0u8; 56];
+        data[0..4].copy_from_slice(&discriminator.to_le_bytes());
+        data.extend_from_slice(&address);
+        let error = parse_lookup_table_account(&data)
+            .expect_err("non-LookupTable account type discriminator must be rejected");
+        assert_eq!(error.code(), "invalid_lookup_table_account_type");
+        assert!(
+            error.message().contains("LookupTable"),
+            "error message should name the expected discriminator: {}",
+            error.message()
+        );
+    }
+
+    // `ProgramState::LookupTable` is discriminant 1; it must continue to pass.
+    let mut valid = vec![0u8; 56];
+    valid[0..4].copy_from_slice(&1u32.to_le_bytes());
+    valid.extend_from_slice(&address);
+    assert_eq!(
+        parse_lookup_table_account(&valid).expect("discriminator 1 must parse"),
+        vec![encode_pubkey(&address)]
+    );
+}
+
+#[test]
 fn decode_base64_transaction_with_lookups_rejects_missing_table_and_bad_index() {
     let signer = key(1);
     let token_account = key(2);

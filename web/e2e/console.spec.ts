@@ -1,0 +1,615 @@
+import { expect, test } from "@playwright/test";
+import type { Page, Request, Route } from "@playwright/test";
+
+type HealthMode = "ok" | "engine-unavailable" | "network-error";
+
+interface RecordedRequest {
+  method: string;
+  path: string;
+  headers: Record<string, string>;
+  body: Record<string, unknown> | null;
+}
+
+interface RouteHarness {
+  requests: RecordedRequest[];
+  healthMode: { value: HealthMode };
+}
+
+interface RiskFindingWire {
+  rule_id: string;
+  title: string;
+  score_impact: number;
+  reason: string;
+}
+
+interface RiskTelemetryWire {
+  pre_sol_lamports: number;
+  post_sol_lamports: number;
+  sol_delta_lamports: number;
+  cpi_programs: string[];
+  instruction_count: number;
+}
+
+interface RiskReportWire {
+  score: number;
+  severity: "Safe" | "Caution" | "CriticalBlock";
+  findings: RiskFindingWire[];
+  telemetry: RiskTelemetryWire;
+}
+
+const CORS_HEADERS: Record<string, string> = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-methods": "GET,POST,OPTIONS",
+  "access-control-allow-headers": "Content-Type, X-API-Key",
+};
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function parseBody(request: Request): Record<string, unknown> | null {
+  const raw = request.postData();
+  if (raw === null) {
+    return null;
+  }
+  try {
+    return asRecord(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+async function fulfillJson(
+  route: Route,
+  status: number,
+  payload: unknown,
+): Promise<void> {
+  await route.fulfill({
+    status,
+    contentType: "application/json",
+    headers: CORS_HEADERS,
+    body: JSON.stringify(payload),
+  });
+}
+
+function simulateReport(body: Record<string, unknown> | null): RiskReportWire {
+  const snapshot = asRecord(body?.["snapshot"]);
+  const rawInstructions = snapshot?.["instructions"];
+  const instructions = Array.isArray(rawInstructions)
+    ? rawInstructions.filter((entry): entry is Record<string, unknown> =>
+        asRecord(entry) !== null,
+      )
+    : [];
+
+  const hasSetAuthority = instructions.some(
+    (instruction) => instruction["instruction_name"] === "SetAuthority",
+  );
+  const hasApproveChecked = instructions.some(
+    (instruction) => instruction["instruction_name"] === "ApproveChecked",
+  );
+
+  if (hasSetAuthority || hasApproveChecked) {
+    return {
+      score: 100,
+      severity: "CriticalBlock",
+      findings: [
+        {
+          rule_id: "SET_AUTHORITY_UNAUTHORIZED",
+          title: "Unauthorized authority change",
+          score_impact: 80,
+          reason: "Mint authority moves to an address that is not on the allowlist.",
+        },
+        {
+          rule_id: "UNLIMITED_TOKEN_APPROVE",
+          title: "Unlimited token approval",
+          score_impact: 80,
+          reason: "Delegate amount reaches the unlimited approval threshold.",
+        },
+      ],
+      telemetry: {
+        pre_sol_lamports: 1_000_000_000,
+        post_sol_lamports: 1_250_000_000,
+        sol_delta_lamports: 250_000_000,
+        cpi_programs: ["CpiProgramGamma111111111111111111111111111111"],
+        instruction_count: 2,
+      },
+    };
+  }
+
+  const preSol =
+    typeof snapshot?.["pre_sol_lamports"] === "number"
+      ? snapshot["pre_sol_lamports"]
+      : 0;
+  const postSol =
+    typeof snapshot?.["post_sol_lamports"] === "number"
+      ? snapshot["post_sol_lamports"]
+      : 0;
+
+  if (preSol > 0 && postSol < preSol * 0.1) {
+    return {
+      score: 100,
+      severity: "CriticalBlock",
+      findings: [
+        {
+          rule_id: "FULL_SOL_DRAIN",
+          title: "Full SOL drain",
+          score_impact: 100,
+          reason: "More than 90% of the signer's SOL leaves without an incoming asset swap.",
+        },
+      ],
+      telemetry: {
+        pre_sol_lamports: preSol,
+        post_sol_lamports: postSol,
+        sol_delta_lamports: postSol - preSol,
+        cpi_programs: [
+          "CpiProgramAlpha111111111111111111111111111111",
+          "CpiProgramBeta1111111111111111111111111111111",
+        ],
+        instruction_count: 3,
+      },
+    };
+  }
+
+  return {
+    score: 0,
+    severity: "Safe",
+    findings: [],
+    telemetry: {
+      pre_sol_lamports: preSol,
+      post_sol_lamports: postSol,
+      sol_delta_lamports: postSol - preSol,
+      cpi_programs: [],
+      instruction_count: instructions.length,
+    },
+  };
+}
+
+function decodeReport(): RiskReportWire {
+  return {
+    score: 80,
+    severity: "CriticalBlock",
+    findings: [
+      {
+        rule_id: "SET_AUTHORITY_UNAUTHORIZED",
+        title: "Unauthorized authority change",
+        score_impact: 80,
+        reason: "Mint authority moves to an address that is not on the allowlist.",
+      },
+    ],
+    telemetry: {
+      pre_sol_lamports: 0,
+      post_sol_lamports: 0,
+      sol_delta_lamports: 0,
+      cpi_programs: [],
+      instruction_count: 1,
+    },
+  };
+}
+
+async function installGatewayRoutes(page: Page): Promise<RouteHarness> {
+  const harness: RouteHarness = {
+    requests: [],
+    healthMode: { value: "ok" },
+  };
+
+  const handle = async (route: Route): Promise<void> => {
+    const request = route.request();
+    const method = request.method();
+    const path = new URL(request.url()).pathname;
+    harness.requests.push({
+      method,
+      path,
+      headers: request.headers(),
+      body: parseBody(request),
+    });
+
+    if (method === "OPTIONS") {
+      await route.fulfill({ status: 204, headers: CORS_HEADERS });
+      return;
+    }
+
+    if (path === "/health") {
+      if (harness.healthMode.value === "network-error") {
+        await route.abort("failed");
+        return;
+      }
+      await fulfillJson(route, 200, {
+        service: "solguard-gateway",
+        status: "ok",
+        engine:
+          harness.healthMode.value === "engine-unavailable" ? "unavailable" : "ok",
+      });
+      return;
+    }
+
+    if (path === "/v1/simulate") {
+      await fulfillJson(route, 200, simulateReport(parseBody(request)));
+      return;
+    }
+
+    if (path === "/v1/decode-evaluate") {
+      const body = parseBody(request);
+      if (body?.["simulate_rpc"] === true) {
+        await fulfillJson(route, 503, {
+          error: {
+            code: "rpc_not_configured",
+            message:
+              "RPC simulation is not configured. Set SOLANA_RPC_URL to enable simulate_rpc.",
+          },
+        });
+        return;
+      }
+      await fulfillJson(route, 200, decodeReport());
+      return;
+    }
+
+    await fulfillJson(route, 404, {
+      error: { code: "not_found", message: "Route not found." },
+    });
+  };
+
+  await page.route("**/health", handle);
+  await page.route("**/v1/simulate", handle);
+  await page.route("**/v1/decode-evaluate", handle);
+
+  return harness;
+}
+
+function statusBadge(page: Page, label: "Gateway" | "Engine") {
+  return page.locator("header span[title]").filter({ hasText: label });
+}
+
+function postRequests(harness: RouteHarness, path: string): RecordedRequest[] {
+  return harness.requests.filter(
+    (request) => request.method === "POST" && request.path === path,
+  );
+}
+
+function deltaValue(page: Page) {
+  return page.locator('dt:has-text("SOL Balance Delta") + dd');
+}
+
+async function readStorage(page: Page): Promise<{
+  local: Array<[string, string]>;
+  session: Array<[string, string]>;
+}> {
+  return page.evaluate(() => ({
+    local: Object.keys(localStorage).map(
+      (key) => [key, localStorage.getItem(key) ?? ""] as [string, string],
+    ),
+    session: Object.keys(sessionStorage).map(
+      (key) => [key, sessionStorage.getItem(key) ?? ""] as [string, string],
+    ),
+  }));
+}
+
+test("health bar reports ok, unavailable, and offline states accurately", async ({
+  page,
+}) => {
+  const harness = await installGatewayRoutes(page);
+  await page.goto("/");
+
+  await expect(statusBadge(page, "Gateway")).toContainText("ok");
+  await expect(statusBadge(page, "Engine")).toContainText("ok");
+
+  harness.healthMode.value = "network-error";
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(statusBadge(page, "Gateway")).toContainText("offline");
+  await expect(statusBadge(page, "Engine")).toContainText("offline");
+
+  harness.healthMode.value = "engine-unavailable";
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(statusBadge(page, "Gateway")).toContainText("ok");
+  await expect(statusBadge(page, "Engine")).toContainText("unavailable");
+
+  const healthRequests = harness.requests.filter(
+    (request) => request.path === "/health" && request.method === "GET",
+  );
+  expect(healthRequests.length).toBeGreaterThanOrEqual(3);
+  for (const request of healthRequests) {
+    expect(request.headers["x-api-key"]).toBeUndefined();
+  }
+});
+
+test("snapshot JSON mode loads presets and renders Safe and CriticalBlock reports", async ({
+  page,
+}) => {
+  const harness = await installGatewayRoutes(page);
+  await page.goto("/");
+
+  const benignPreset = page.getByRole("button", { name: "Benign Transfer" });
+  await expect(benignPreset).toHaveAttribute("aria-pressed", "true");
+  await expect(
+    page.getByRole("button", { name: "Full SOL Drain" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", {
+      name: "Unauthorized SetAuthority + Unlimited Approve",
+    }),
+  ).toBeVisible();
+
+  const requestEditor = page.locator("#evaluate-request");
+  await expect(requestEditor).toHaveValue(/"Transfer"/);
+
+  await page.getByRole("button", { name: /Run simulation/ }).click();
+  await expect(
+    page.getByRole("progressbar", { name: "Risk score 0 of 100" }),
+  ).toBeVisible();
+  await expect(page.getByText("No rule violations detected.")).toBeVisible();
+  await expect(page.getByText("Safe", { exact: true })).toBeVisible();
+
+  const firstRequests = postRequests(harness, "/v1/simulate");
+  expect(firstRequests).toHaveLength(1);
+  const firstSnapshot = asRecord(firstRequests[0]?.body?.["snapshot"]);
+  expect(firstSnapshot?.["signer_pubkey"]).toBe(
+    "SignerPubkey111111111111111111111111111111",
+  );
+  expect(Array.isArray(firstRequests[0]?.body?.["allowlist"])).toBe(true);
+
+  await page
+    .getByRole("button", {
+      name: "Unauthorized SetAuthority + Unlimited Approve",
+    })
+    .click();
+  await expect(requestEditor).toHaveValue(/"ApproveChecked"/);
+  await page.getByRole("button", { name: /Run simulation/ }).click();
+
+  await expect(
+    page.getByRole("progressbar", { name: "Risk score 100 of 100" }),
+  ).toBeVisible();
+  await expect(page.getByText("CriticalBlock", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("SET_AUTHORITY_UNAUTHORIZED", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("UNLIMITED_TOKEN_APPROVE", { exact: true }),
+  ).toBeVisible();
+
+  const allSimulateRequests = postRequests(harness, "/v1/simulate");
+  expect(allSimulateRequests).toHaveLength(2);
+  const secondSnapshot = asRecord(allSimulateRequests[1]?.body?.["snapshot"]);
+  const instructions = Array.isArray(secondSnapshot?.["instructions"])
+    ? secondSnapshot["instructions"]
+    : [];
+  expect(JSON.stringify(instructions)).toContain("SetAuthority");
+  expect(JSON.stringify(instructions)).toContain("ApproveChecked");
+});
+
+test("risk telemetry renders signed SOL delta styling, CPI programs, and instruction count", async ({
+  page,
+}) => {
+  const harness = await installGatewayRoutes(page);
+  await page.goto("/");
+
+  await page.getByRole("button", { name: "Full SOL Drain" }).click();
+  await page.getByRole("button", { name: /Run simulation/ }).click();
+
+  await expect(
+    page.getByRole("progressbar", { name: "Risk score 100 of 100" }),
+  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Simulation Telemetry" })).toBeVisible();
+  await expect(page.getByText("Nested CPI Programs", { exact: true })).toBeVisible();
+  await expect(deltaValue(page)).toHaveText("-0.9500 SOL");
+  await expect(deltaValue(page)).toHaveClass(/text-red-300/);
+  await expect(
+    page.getByText("CpiProgramAlpha111111111111111111111111111111", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("CpiProgramBeta1111111111111111111111111111111", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(page.getByText("3 instructions", { exact: true })).toBeVisible();
+
+  await page
+    .getByRole("button", {
+      name: "Unauthorized SetAuthority + Unlimited Approve",
+    })
+    .click();
+  await page.getByRole("button", { name: /Run simulation/ }).click();
+
+  await expect(deltaValue(page)).toHaveText("+0.2500 SOL");
+  await expect(deltaValue(page)).toHaveClass(/text-emerald-300/);
+  await expect(
+    page.getByText("CpiProgramGamma111111111111111111111111111111", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(page.getByText("2 instructions", { exact: true })).toBeVisible();
+  expect(postRequests(harness, "/v1/simulate")).toHaveLength(2);
+});
+
+test("raw base64 mode toggles simulate_rpc copy and surfaces 503 rpc_not_configured", async ({
+  page,
+}) => {
+  const harness = await installGatewayRoutes(page);
+  await page.goto("/");
+
+  await page.getByRole("button", { name: "Raw Base64 Tx" }).click();
+  await expect(page.getByText("Raw wire bytes only", { exact: true })).toBeVisible();
+  await expect(page.getByText(/Offline wire decoding only/)).toBeVisible();
+  await expect(
+    page.getByText(/Enable\s+simulate_rpc\s+below to enrich with live RPC simulation/),
+  ).toBeVisible();
+  await expect(
+    page.getByText(
+      /Offline v0\s+transactions that reference Address Lookup Table accounts return/,
+    ),
+  ).toBeVisible();
+
+  const txBase64 = "AQIDBAUGBwgJCgsMDQ4PEA==";
+  await page.locator("#tx-base64").fill(txBase64);
+
+  const simulateCheckbox = page.locator("#simulate-rpc");
+  await expect(simulateCheckbox).not.toBeChecked();
+
+  await page.getByRole("button", { name: /Decode & evaluate/ }).click();
+  await expect(
+    page.getByRole("progressbar", { name: "Risk score 80 of 100" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("SET_AUTHORITY_UNAUTHORIZED", { exact: true }),
+  ).toBeVisible();
+
+  const offlineRequests = postRequests(harness, "/v1/decode-evaluate");
+  expect(offlineRequests).toHaveLength(1);
+  expect(offlineRequests[0]?.body?.["tx_base64"]).toBe(txBase64);
+  expect(offlineRequests[0]?.body?.["allowlist"]).toEqual([]);
+  expect(offlineRequests[0]?.body?.["simulate_rpc"]).toBeUndefined();
+
+  await simulateCheckbox.check();
+  await expect(simulateCheckbox).toBeChecked();
+  await expect(
+    page.getByText(/Requests getBalance \+ simulateTransaction/),
+  ).toBeVisible();
+  await expect(
+    page.getByText(
+      /With\s+simulate_rpc\s+enabled, the engine also fetches pre\/post SOL lamport balances/,
+    ),
+  ).toBeVisible();
+  await expect(
+    page.getByText(
+      /declared Address Lookup Tables are resolved via\s+getMultipleAccounts/,
+    ),
+  ).toBeVisible();
+  await expect(page.getByText(/Offline wire decoding only/)).toHaveCount(0);
+
+  await page.getByRole("button", { name: /Decode & evaluate/ }).click();
+  const alert = page.locator('[role="alert"]').filter({
+    hasText: "Simulation failed",
+  });
+  await expect(alert).toBeVisible();
+  await expect(alert).toContainText("Simulation failed");
+  await expect(alert).toContainText("503");
+  await expect(alert).toContainText("rpc_not_configured");
+  await expect(
+    page.getByText(/The engine has SOLANA_RPC_URL unset/),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/uncheck the RPC simulation toggle and retry/),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Live response from POST /v1/decode-evaluate"),
+  ).toBeVisible();
+
+  const onlineRequests = postRequests(harness, "/v1/decode-evaluate");
+  expect(onlineRequests).toHaveLength(2);
+  expect(onlineRequests[1]?.body?.["simulate_rpc"]).toBe(true);
+  expect(onlineRequests[1]?.body?.["tx_base64"]).toBe(txBase64);
+});
+
+test("optional X-API-Key is masked, sent only on POSTs, and never persisted", async ({
+  page,
+}) => {
+  const harness = await installGatewayRoutes(page);
+  await page.goto("/");
+  await expect(statusBadge(page, "Gateway")).toContainText("ok");
+
+  const apiKey = "sk-live-secret-key-12345";
+  const apiKeyInput = page.locator("#api-key");
+  await expect(apiKeyInput).toHaveAttribute("type", "password");
+  await apiKeyInput.fill(apiKey);
+  await expect(apiKeyInput).toHaveValue(apiKey);
+
+  const storageAfterFill = await readStorage(page);
+  expect(storageAfterFill.local).toEqual([]);
+  expect(storageAfterFill.session).toEqual([]);
+  expect(JSON.stringify(storageAfterFill)).not.toContain(apiKey);
+
+  const healthCountBefore = harness.requests.filter(
+    (request) => request.path === "/health" && request.method === "GET",
+  ).length;
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect
+    .poll(
+      () =>
+        harness.requests.filter(
+          (request) => request.path === "/health" && request.method === "GET",
+        ).length,
+    )
+    .toBeGreaterThan(healthCountBefore);
+
+  await page.getByRole("button", { name: /Run simulation/ }).click();
+  await expect(
+    page.getByRole("progressbar", { name: "Risk score 0 of 100" }),
+  ).toBeVisible();
+
+  const simulateRequests = postRequests(harness, "/v1/simulate");
+  expect(simulateRequests).toHaveLength(1);
+  expect(simulateRequests[0]?.headers["x-api-key"]).toBe(apiKey);
+
+  await page.getByRole("button", { name: "Raw Base64 Tx" }).click();
+  await page.locator("#tx-base64").fill("AQIDBAUGBwgJCgsMDQ4PEA==");
+  await page.getByRole("button", { name: /Decode & evaluate/ }).click();
+  await expect(
+    page.getByRole("progressbar", { name: "Risk score 80 of 100" }),
+  ).toBeVisible();
+
+  const decodeRequests = postRequests(harness, "/v1/decode-evaluate");
+  expect(decodeRequests).toHaveLength(1);
+  expect(decodeRequests[0]?.headers["x-api-key"]).toBe(apiKey);
+
+  const healthRequests = harness.requests.filter(
+    (request) => request.method === "GET" && request.path === "/health",
+  );
+  expect(healthRequests.length).toBeGreaterThanOrEqual(2);
+  for (const request of healthRequests) {
+    expect(request.headers["x-api-key"]).toBeUndefined();
+  }
+
+  const storageAfterSubmit = await readStorage(page);
+  expect(storageAfterSubmit.local).toEqual([]);
+  expect(storageAfterSubmit.session).toEqual([]);
+  expect(JSON.stringify(storageAfterSubmit)).not.toContain(apiKey);
+
+  await page.reload();
+  await expect(statusBadge(page, "Gateway")).toContainText("ok");
+  await expect(page.locator("#api-key")).toHaveValue("");
+  const storageAfterReload = await readStorage(page);
+  expect(storageAfterReload.local).toEqual([]);
+  expect(storageAfterReload.session).toEqual([]);
+  expect(JSON.stringify(storageAfterReload)).not.toContain(apiKey);
+});
+
+test("primary layout has no horizontal overflow on desktop or mobile", async ({
+  page,
+}, testInfo) => {
+  const harness = await installGatewayRoutes(page);
+  await page.goto("/");
+  await expect(statusBadge(page, "Gateway")).toContainText("ok");
+
+  const viewport = page.viewportSize();
+  expect(viewport).toEqual(
+    testInfo.project.name === "mobile"
+      ? { width: 390, height: 844 }
+      : { width: 1280, height: 800 },
+  );
+
+  await page.getByRole("button", { name: "Full SOL Drain" }).click();
+  await page.getByRole("button", { name: /Run simulation/ }).click();
+  await expect(
+    page.getByRole("progressbar", { name: "Risk score 100 of 100" }),
+  ).toBeVisible();
+  expect(postRequests(harness, "/v1/simulate")).toHaveLength(1);
+
+  const metrics = await page.evaluate(() => ({
+    docScrollWidth: document.documentElement.scrollWidth,
+    docClientWidth: document.documentElement.clientWidth,
+    bodyScrollWidth: document.body.scrollWidth,
+  }));
+  expect(metrics.docScrollWidth).toBeLessThanOrEqual(metrics.docClientWidth);
+  expect(metrics.bodyScrollWidth).toBeLessThanOrEqual(metrics.docClientWidth);
+
+  await page.getByRole("button", { name: "Raw Base64 Tx" }).click();
+  const rawMetrics = await page.evaluate(() => ({
+    docScrollWidth: document.documentElement.scrollWidth,
+    docClientWidth: document.documentElement.clientWidth,
+    bodyScrollWidth: document.body.scrollWidth,
+  }));
+  expect(rawMetrics.docScrollWidth).toBeLessThanOrEqual(rawMetrics.docClientWidth);
+  expect(rawMetrics.bodyScrollWidth).toBeLessThanOrEqual(rawMetrics.docClientWidth);
+});

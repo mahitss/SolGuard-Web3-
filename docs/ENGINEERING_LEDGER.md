@@ -27,6 +27,7 @@ This ledger records milestone decisions, status, and verification evidence under
 | SG-M008.1 | Merge SG-M007.2 + Token-2022 / Deep Threat Rules & RPC Inner-CPI Extraction | Complete (fast-forward merged into local `main` at `0105577`) |
 | SG-M008.2 | Merge SG-M008.1 + Additive RiskReport Telemetry & Balance Diff / CPI Inspector UI | Complete (fast-forward merged into local `main` at `4be27e2`) |
 | SG-M009.1 | Merge SG-M008.2 + v0 Address Lookup Table Resolution via RPC (`getMultipleAccounts`) | Complete (fast-forward merged into `main` at `b029402` and pushed) |
+| SG-M009.2 | Merge SG-M009.1 + LUT Account Type Validation & Playwright Browser E2E Suite | Complete (committed on `feat/sg-m009-2-lut-and-e2e`, not merged, not pushed) |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 
@@ -996,10 +997,64 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 **Known limitations / remaining (for next phase):**
 
 - No live Devnet/Mainnet RPC smoke test has been executed; all RPC tests use local mock servers.
-- Lookup table header fields (account type, deactivation slot, authority) are length-checked and skipped, not semantically validated; deactivated lookup tables are not rejected separately.
+- Lookup table header fields (account type, deactivation slot, authority) were length-checked and skipped at SG-M009.1; the account type discriminator validation was added in SG-M009.2, while deactivation slot and authority remain unvalidated and deactivated lookup tables are not rejected separately.
 - `getMultipleAccounts` is only used for v0 lookup resolution when `simulate_rpc: true`; offline mode intentionally remains `unresolved_lookup_account`.
 - Existing gateway in-memory rate limiting, distributed observability, UI automation, and Dodo Payments verification items remain outstanding.
 - Branch merged into `main` at `b029402` and pushed to `origin`.
+
+## SG-M009.2 — Merge SG-M009.1 + LUT Account Type Validation & Playwright Browser E2E Suite
+
+**Status:** Complete (committed on `feat/sg-m009-2-lut-and-e2e`, not merged, not pushed)
+
+**Date:** 2026-12-30
+
+**Branch:** `feat/sg-m009-2-lut-and-e2e` created from local `main` at `cb9d764` (which contains SG-M009.1 `b029402`). Not merged to `main`; not pushed to `origin`.
+
+**Scope:** `engine/src/decoder.rs`, `engine/src/lib.rs`, `engine/tests/decoder.rs`, `web/components/Playground.tsx`, `web/package.json`, `web/playwright.config.ts`, `web/e2e/console.spec.ts`, `pnpm-lock.yaml`, `.gitignore`, and `docs/ENGINEERING_LEDGER.md`. `gateway/` and `sdk/` were not modified. No new external Rust crates were added.
+
+**Delivered — LUT Account Type Discriminator Validation (`engine/`):**
+
+- `parse_lookup_table_account` now reads bytes `0..4` as little-endian `u32` and requires the standard Solana `ProgramState::LookupTable` discriminator `1`. Added public constant `LOOKUP_TABLE_ACCOUNT_TYPE = 1` (re-exported from `engine/src/lib.rs`).
+- Any other discriminator (for example `0` or `2`) is rejected with the structured `DecodeError` code `invalid_lookup_table_account_type` and a message naming the expected `LookupTable` discriminator.
+- Existing length/alignment/size checks remain: shorter than 56 bytes -> `lookup_table_truncated`; header check occurs before discriminator validation; trailing bytes not divisible by 32 -> `lookup_table_misaligned`; more than 256 addresses -> `lookup_table_too_large`. RPC `getMultipleAccounts` maps any parser error to `502 rpc_invalid_account_data`.
+- `engine/tests/decoder.rs`: added `parse_lookup_table_account_validates_program_state_discriminator` verifying discriminators `0` and `2` are rejected with `invalid_lookup_table_account_type` while `1` parses successfully.
+
+**Delivered — Playwright E2E Suite (`web/`):**
+
+- Added `@playwright/test` `1.66.1` as a devDependency in `web/package.json` (`pnpm-lock.yaml` updated) and `test:e2e` script. Chromium was installed locally via `pnpm --filter @solguard/web exec playwright install chromium`.
+- Added `web/playwright.config.ts`: Playwright `webServer` runs `pnpm exec next start -p 3100` against `http://127.0.0.1:3100`; projects are `desktop` (1280x800) and `mobile` (Pixel 5 with viewport 390x844). Run `pnpm build` before `pnpm test:e2e` (or `pnpm exec playwright test`).
+- Added `web/e2e/console.spec.ts`: intercepts `GET /health`, `POST /v1/simulate`, and `POST /v1/decode-evaluate` via `page.route(...)` with deterministic CORS-enabled mock responses and request recording. No live gateway, engine, or Solana RPC is used.
+- Coverage (each test runs in both `desktop` and `mobile` projects — 12 tests total):
+  - Health bar accurately shows `ok` for gateway/engine, `offline` on network failure, and `unavailable` when the gateway reports an unhealthy engine.
+  - Snapshot JSON mode loads the three sample presets, submits the default benign preset and renders `Safe` score `0` with no findings, then submits the unauthorized SetAuthority + Approve presets and renders `CriticalBlock` score `100` with `SET_AUTHORITY_UNAUTHORIZED` and `UNLIMITED_TOKEN_APPROVE` findings; verifies recorded request bodies.
+  - Risk telemetry renders `SOL Balance Delta` negative red styling (`-0.9500 SOL`, `text-red-300`) and positive green styling (`+0.2500 SOL`, `text-emerald-300`), `Nested CPI Programs` chips, and instruction count (`3 instructions` / `2 instructions`).
+  - Raw Base64 Tx mode exposes the `simulate_rpc` checkbox, dynamically updates honest-UX copy when toggled (including Address Lookup Table `getMultipleAccounts` resolution and `unresolved_lookup_account` offline copy), sends `simulate_rpc: true` only when enabled, and surfaces a `503 rpc_not_configured` error alert with status code, error code, and guidance for the unconfigured engine.
+  - Optional `X-API-Key` input is `type="password"`, is attached as `X-API-Key` on both `POST /v1/simulate` and `POST /v1/decode-evaluate`, is never attached to `GET /health`, and writes nothing to `localStorage` or `sessionStorage` after fill, submit, or reload (both storages asserted empty and free of the key).
+  - Mobile viewport `390x844` and desktop `1280x800` render the initial console, a full critical report with telemetry, and Raw Base64 Tx mode without horizontal overflow (`scrollWidth <= clientWidth` for document and body).
+- Updated stale Raw Base64 Tx honest-UX copy in `web/components/Playground.tsx`: v0 transactions are no longer described as rejected; offline lookup-table references return `unresolved_lookup_account`, and `simulate_rpc` copy mentions v0 `getMultipleAccounts` resolution.
+- Security: no `dangerouslySetInnerHTML` matches in `web/components/*.tsx` or `web/app/*.tsx`; Playwright asserts zero `localStorage`/`sessionStorage` writes for the API key.
+- Added Playwright output directories (`web/test-results/`, `web/playwright-report/`, `web/blob-report/`) to `.gitignore`.
+
+**Verification evidence:**
+
+| Check | Working directory | Command | Result |
+| --- | --- | --- | --- |
+| Engine tests | `engine/` | `cargo test --locked --all-targets` | Pass — 113 tests (lib 16, decoder 35, json_api 16, risk_engine 40, rpc 6, main 0), 0 failed, exit 0 |
+| Web typecheck | `web/` | `pnpm typecheck` | Pass — exit 0 |
+| Web build | `web/` | `pnpm build` | Pass — Next.js 16.5.3 production build succeeded, exit 0 |
+| Playwright E2E | `web/` | `pnpm test:e2e` | Pass — 12/12 tests (6 desktop + 6 mobile), exit 0 |
+| Forbidden construct scan | repository root | PowerShell `Select-String` over `engine/src/*.rs` for `unsafe`, `.unwrap(`, `.expect(`, `panic!`, `unreachable!`, `todo!`, `unimplemented!` | Pass — no matches |
+| `dangerouslySetInnerHTML` scan | repository root | PowerShell `Select-String` over `web/components/*.tsx`, `web/app/*.tsx` | Pass — no matches |
+
+**Known limitations / remaining (for next phase):**
+
+- **Live Devnet/Mainnet RPC:** still no live RPC smoke test; engine RPC tests use local mock servers and Playwright mocks the gateway with `page.route`.
+- **Browser coverage:** Chromium only (desktop + mobile emulation); no Firefox/WebKit projects and no real mobile device.
+- **Real gateway in E2E:** Playwright does not start the Go gateway or Rust engine; gateway/engine integration remains covered by their own test suites.
+- **LUT header semantics:** account type discriminator is now validated, but deactivation slot and authority fields are still skipped; deactivated lookup tables are not rejected separately.
+- **Build prerequisite:** `pnpm build` must run before `pnpm test:e2e` because the Playwright `webServer` starts the production Next.js server.
+- Existing outstanding items: gateway in-memory rate limiting, distributed observability/metrics/tracing, and Dodo Payments test-mode / hosted URL verification.
+- Branch committed locally only (`feat/sg-m009-2-lut-and-e2e`); not merged to `main` and not pushed to `origin`.
 
 ## Update protocol
 

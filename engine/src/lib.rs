@@ -16,8 +16,8 @@ pub mod rules;
 pub mod types;
 
 pub use decoder::{
-    DecodeError, LOOKUP_TABLE_HEADER_BYTES, MAX_BASE64_INPUT_LEN, MAX_LOOKUP_ACCOUNTS,
-    MAX_LOOKUP_TABLES, MAX_LOOKUP_TABLE_ADDRESSES, MAX_TRANSACTION_BYTES,
+    DecodeError, LOOKUP_TABLE_ACCOUNT_TYPE, LOOKUP_TABLE_HEADER_BYTES, MAX_BASE64_INPUT_LEN,
+    MAX_LOOKUP_ACCOUNTS, MAX_LOOKUP_TABLES, MAX_LOOKUP_TABLE_ADDRESSES, MAX_TRANSACTION_BYTES,
     decode_base64_transaction, decode_base64_transaction_with_lookups, decode_transaction_bytes,
     encode_pubkey, extract_lookup_table_keys, parse_lookup_table_account,
 };

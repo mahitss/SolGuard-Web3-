@@ -35,6 +35,9 @@ pub const MAX_LOOKUP_ACCOUNTS: usize = 256;
 pub const MAX_LOOKUP_TABLE_ADDRESSES: usize = 256;
 /// Standard Solana Address Lookup Table account header length in bytes.
 pub const LOOKUP_TABLE_HEADER_BYTES: usize = 56;
+/// Expected `ProgramState` account type discriminator (`u32` LE) stored in
+/// bytes `0..4` of a Solana Address Lookup Table account (`LookupTable = 1`).
+pub const LOOKUP_TABLE_ACCOUNT_TYPE: u32 = 1;
 
 /// Legacy SPL Token program ID.
 pub const TOKEN_PROGRAM_ID: &str = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
@@ -228,18 +231,22 @@ pub fn extract_lookup_table_keys(tx_base64: &str) -> Result<Vec<String>, DecodeE
 /// Parses standard Solana Address Lookup Table account data into ordered
 /// base58-encoded address pubkeys.
 ///
-/// The standard layout is a 56-byte header (4-byte account type, 8-byte
-/// deactivation slot, 8-byte last extended slot, 1-byte last extended slot
-/// start index, 1-byte authority option tag, 32-byte authority, 2-byte
-/// padding) followed by contiguous 32-byte pubkeys. The header contents are
-/// skipped; the trailing region must be exactly divisible by 32 bytes.
+/// The standard layout is a 56-byte header followed by contiguous 32-byte
+/// pubkeys: `0..4` account type (`u32` LE, must be
+/// [`LOOKUP_TABLE_ACCOUNT_TYPE`] = `1`), `4..12` deactivation slot,
+/// `12..20` last extended slot, `20` last extended slot start index,
+/// `21` authority option tag, `22..54` authority pubkey, `54..56` padding.
+/// The remaining header fields are skipped; the trailing region must be
+/// exactly divisible by 32 bytes.
 ///
 /// # Errors
 ///
 /// Returns `lookup_table_truncated` when the data is shorter than 56 bytes,
-/// `lookup_table_misaligned` when the bytes after the header are not a
-/// multiple of 32, and `lookup_table_too_large` when more than
-/// [`MAX_LOOKUP_TABLE_ADDRESSES`] addresses are present.
+/// `invalid_lookup_table_account_type` when bytes `0..4` are not the
+/// `ProgramState::LookupTable` discriminator `1`, `lookup_table_misaligned`
+/// when the bytes after the header are not a multiple of 32, and
+/// `lookup_table_too_large` when more than [`MAX_LOOKUP_TABLE_ADDRESSES`]
+/// addresses are present.
 pub fn parse_lookup_table_account(data: &[u8]) -> Result<Vec<String>, DecodeError> {
     if data.len() < LOOKUP_TABLE_HEADER_BYTES {
         return Err(DecodeError::new(
@@ -247,6 +254,26 @@ pub fn parse_lookup_table_account(data: &[u8]) -> Result<Vec<String>, DecodeErro
             format!(
                 "Address Lookup Table account data is {} byte(s); the {LOOKUP_TABLE_HEADER_BYTES}-byte header is required.",
                 data.len()
+            ),
+        ));
+    }
+    let Some(account_type_bytes) = data.get(0..4) else {
+        return Err(DecodeError::new(
+            "lookup_table_truncated",
+            "Address Lookup Table account data is missing the account type discriminator.",
+        ));
+    };
+    let account_type = u32::from_le_bytes([
+        account_type_bytes[0],
+        account_type_bytes[1],
+        account_type_bytes[2],
+        account_type_bytes[3],
+    ]);
+    if account_type != LOOKUP_TABLE_ACCOUNT_TYPE {
+        return Err(DecodeError::new(
+            "invalid_lookup_table_account_type",
+            format!(
+                "Address Lookup Table account type discriminator is {account_type}; expected {LOOKUP_TABLE_ACCOUNT_TYPE} (LookupTable)."
             ),
         ));
     }

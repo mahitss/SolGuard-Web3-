@@ -155,17 +155,21 @@ export function Playground({
           <div className="rounded-xl border border-amber-400/25 bg-amber-400/5 px-4 py-3 text-xs leading-5 text-amber-100/85">
             <p className="font-semibold text-amber-200">Raw wire bytes only</p>
             <p className="mt-1">
-              The Rust engine decodes the legacy transaction wire bytes into a
-              deterministic snapshot and evaluates it with the same risk rules.
-              Without RPC enrichment, raw wire bytes do{" "}
+              The Rust engine decodes legacy and versioned v0 transaction wire
+              bytes into a deterministic snapshot and evaluates it with the
+              same risk rules. Without RPC enrichment, raw wire bytes do{" "}
               <span className="font-semibold">not</span>{" "}
               include live SOL balances, CPI calls, or closed-account rent, so
               balance- and CPI-based findings (for example{" "}
               <code className="font-mono text-amber-100">FULL_SOL_DRAIN</code>{" "}
               or{" "}
               <code className="font-mono text-amber-100">UNKNOWN_PROGRAM_CPI</code>
-              ) cannot be inferred from a raw transaction alone. Versioned v0
-              transactions are rejected by the decoder.
+              ) cannot be inferred from a raw transaction alone. Offline v0
+              transactions that reference Address Lookup Table accounts return{" "}
+              <code className="font-mono text-amber-100">
+                unresolved_lookup_account
+              </code>
+              .
             </p>
             {simulateRpc ? (
               <p className="mt-1.5">
@@ -177,7 +181,12 @@ export function Playground({
                 and{" "}
                 <code className="font-mono text-amber-100">simulateTransaction</code>{" "}
                 on its configured SOLANA_RPC_URL so balance-diff rules can fire
-                on real transactions.
+                on real transactions. For v0 transactions, declared Address
+                Lookup Tables are resolved via{" "}
+                <code className="font-mono text-amber-100">
+                  getMultipleAccounts
+                </code>{" "}
+                first.
               </p>
             ) : (
               <p className="mt-1.5">

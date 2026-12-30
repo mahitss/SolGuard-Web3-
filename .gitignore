@@ -25,6 +25,11 @@ dist/
 # Next.js generated type declarations
 next-env.d.ts
 
+# Playwright
+web/test-results/
+web/playwright-report/
+web/blob-report/
+
 # Logs
 *.log
 npm-debug.log*
