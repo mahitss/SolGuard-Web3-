@@ -3,8 +3,9 @@ use solguard_engine::{
     InstructionSummary, MAX_RISK_SCORE, MULTI_AUTHORITY_CHANGE_IMPACT,
     PRIORITY_FEE_SPIKE_IMPACT, PRIORITY_FEE_SPIKE_THRESHOLD, RULE_CLOSE_ACCOUNT_SWEEP,
     RULE_FULL_SOL_DRAIN, RULE_MULTI_AUTHORITY_CHANGE, RULE_PRIORITY_FEE_SPIKE,
-    RULE_SET_AUTHORITY_UNAUTHORIZED, RULE_UNKNOWN_PROGRAM_CPI, RULE_UNLIMITED_TOKEN_APPROVE,
-    RiskReport, RiskSeverity, SET_AUTHORITY_UNAUTHORIZED_IMPACT, SimulationSnapshot,
+    RULE_SET_AUTHORITY_UNAUTHORIZED, RULE_TOKEN_2022_SENSITIVE_ACTION, RULE_UNKNOWN_PROGRAM_CPI,
+    RULE_UNLIMITED_TOKEN_APPROVE, RiskReport, RiskSeverity, SET_AUTHORITY_UNAUTHORIZED_IMPACT,
+    SimulationSnapshot, TOKEN_2022_PROGRAM_ID, TOKEN_2022_SENSITIVE_ACTION_IMPACT, TOKEN_PROGRAM_ID,
     UNKNOWN_PROGRAM_CPI_IMPACT, UNLIMITED_APPROVAL_THRESHOLD, UNLIMITED_TOKEN_APPROVE_IMPACT,
     evaluate_risk,
 };
@@ -956,4 +957,128 @@ fn telemetry_handles_u64_extreme_balances_without_overflow() {
     assert_eq!(telemetry.sol_delta_lamports, i128::from(u64::MAX));
     assert_eq!(telemetry.instruction_count, 0);
     assert!(telemetry.cpi_programs.is_empty());
+}
+
+#[test]
+fn token_2022_sensitive_actions_trigger_caution_and_deduplicate() {
+    let mut snapshot = benign_snapshot();
+    snapshot.instructions.push(InstructionSummary {
+        program_id: TOKEN_2022_PROGRAM_ID.to_owned(),
+        ..approve("Approve", 100, ATTACKER)
+    });
+    snapshot.instructions.push(InstructionSummary {
+        program_id: TOKEN_2022_PROGRAM_ID.to_owned(),
+        ..approve("ApproveChecked", 50, OTHER_ATTACKER)
+    });
+    snapshot.instructions.push(InstructionSummary {
+        program_id: TOKEN_2022_PROGRAM_ID.to_owned(),
+        instruction_name: "CloseAccount".to_owned(),
+        destination: Some(ATTACKER.to_owned()),
+        ..InstructionSummary::default()
+    });
+    snapshot.instructions.push(InstructionSummary {
+        program_id: TOKEN_2022_PROGRAM_ID.to_owned(),
+        instruction_name: "CloseAccount".to_owned(),
+        destination: Some(OTHER_ATTACKER.to_owned()),
+        ..InstructionSummary::default()
+    });
+
+    let report = evaluate_risk(&snapshot, ALLOWLIST);
+
+    assert_report(
+        &report,
+        25,
+        RiskSeverity::Caution,
+        &[RULE_TOKEN_2022_SENSITIVE_ACTION],
+    );
+    assert_eq!(
+        report.findings[0].score_impact,
+        TOKEN_2022_SENSITIVE_ACTION_IMPACT
+    );
+    assert!(
+        report.findings[0].reason.contains("transfer hooks"),
+        "reason must document Token-2022 transfer-hook risk: {}",
+        report.findings[0].reason
+    );
+    assert!(
+        report.findings[0].reason.contains("permanent delegates"),
+        "reason must document Token-2022 permanent-delegate risk: {}",
+        report.findings[0].reason
+    );
+    assert!(report.findings[0].reason.contains(ATTACKER));
+    assert!(report.findings[0].reason.contains(OTHER_ATTACKER));
+}
+
+#[test]
+fn token_2022_set_authority_combines_with_legacy_rules_and_caps_at_100() {
+    let mut snapshot = benign_snapshot();
+    snapshot.instructions.push(InstructionSummary {
+        program_id: TOKEN_2022_PROGRAM_ID.to_owned(),
+        ..set_authority(AuthorityType::MintTokens, ATTACKER)
+    });
+    snapshot.instructions.push(InstructionSummary {
+        program_id: TOKEN_2022_PROGRAM_ID.to_owned(),
+        ..approve("ApproveChecked", u64::MAX, OTHER_ATTACKER)
+    });
+
+    let report = evaluate_risk(&snapshot, ALLOWLIST);
+
+    assert_report(
+        &report,
+        100,
+        RiskSeverity::CriticalBlock,
+        &[
+            RULE_SET_AUTHORITY_UNAUTHORIZED,
+            RULE_UNLIMITED_TOKEN_APPROVE,
+            RULE_MULTI_AUTHORITY_CHANGE,
+            RULE_TOKEN_2022_SENSITIVE_ACTION,
+        ],
+    );
+}
+
+#[test]
+fn token_2022_allowlisted_or_incomplete_actions_are_safe() {
+    let mut snapshot = benign_snapshot();
+    snapshot.instructions.push(InstructionSummary {
+        program_id: TOKEN_2022_PROGRAM_ID.to_owned(),
+        ..approve("Approve", 100, VERIFIED)
+    });
+    snapshot.instructions.push(InstructionSummary {
+        program_id: TOKEN_2022_PROGRAM_ID.to_owned(),
+        ..approve("ApproveChecked", 100, SIGNER)
+    });
+    snapshot.instructions.push(InstructionSummary {
+        program_id: TOKEN_2022_PROGRAM_ID.to_owned(),
+        ..set_authority(AuthorityType::MintTokens, VERIFIED)
+    });
+    snapshot.instructions.push(InstructionSummary {
+        program_id: TOKEN_2022_PROGRAM_ID.to_owned(),
+        instruction_name: "CloseAccount".to_owned(),
+        destination: Some(VERIFIED.to_owned()),
+        ..InstructionSummary::default()
+    });
+    // Legacy SPL Token actions are not flagged by the Token-2022 rule.
+    snapshot.instructions.push(InstructionSummary {
+        program_id: TOKEN_PROGRAM_ID.to_owned(),
+        instruction_name: "CloseAccount".to_owned(),
+        destination: Some(ATTACKER.to_owned()),
+        ..InstructionSummary::default()
+    });
+    // Incomplete Token-2022 instructions are skipped rather than guessed.
+    snapshot.instructions.push(InstructionSummary {
+        program_id: TOKEN_2022_PROGRAM_ID.to_owned(),
+        ..instruction("Approve")
+    });
+    snapshot.instructions.push(InstructionSummary {
+        program_id: TOKEN_2022_PROGRAM_ID.to_owned(),
+        ..instruction("SetAuthority")
+    });
+    snapshot.instructions.push(InstructionSummary {
+        program_id: TOKEN_2022_PROGRAM_ID.to_owned(),
+        ..instruction("CloseAccount")
+    });
+
+    let report = evaluate_risk(&snapshot, ALLOWLIST);
+
+    assert_report(&report, 0, RiskSeverity::Safe, &[]);
 }

@@ -8,7 +8,8 @@ use base64::engine::general_purpose::STANDARD;
 use serde_json::Value;
 use solguard_engine::{
     AuthorityType, ClosedAccount, CpiCall, EvaluateRequest, InstructionSummary, RiskReport,
-    RiskSeverity, SimulationSnapshot, UNLIMITED_APPROVAL_THRESHOLD, evaluate_risk,
+    RiskSeverity, RiskTelemetry, SimulationSnapshot, TokenBalanceDiff,
+    UNLIMITED_APPROVAL_THRESHOLD, evaluate_risk,
 };
 
 const ENGINE_BIN: &str = env!("CARGO_BIN_EXE_solguard-engine");
@@ -73,6 +74,7 @@ fn clean_request() -> EvaluateRequest {
                 destination: SIGNER.to_owned(),
                 rent_lamports: 2_039_280,
             }],
+            token_balance_diffs: Vec::new(),
         },
         allowlist: vec![VERIFIED.to_owned()],
     }
@@ -636,4 +638,74 @@ fn risk_report_json_includes_optional_telemetry_and_accepts_legacy_shape() {
         legacy_encoded.get("telemetry").is_none(),
         "absent telemetry must be omitted from JSON"
     );
+}
+
+#[test]
+fn risk_report_json_serializes_token_balance_diffs_and_omits_when_empty() {
+    let mint = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+    let diffs = vec![
+        TokenBalanceDiff {
+            mint: mint.to_owned(),
+            pre_amount: 1_000_000,
+            post_amount: 250_000,
+            delta: -750_000,
+        },
+        TokenBalanceDiff {
+            mint: "MintPositive1111111111111111111111111111111".to_owned(),
+            pre_amount: 0,
+            post_amount: 5_000_000_000_000_000_000,
+            delta: 5_000_000_000_000_000_000,
+        },
+    ];
+
+    let mut request = clean_request();
+    request.snapshot.token_balance_diffs = diffs.clone();
+    let report = evaluate_request(&request);
+    let telemetry = report.telemetry.as_ref().expect("telemetry is populated");
+    assert_eq!(telemetry.token_balance_diffs, diffs);
+
+    let encoded = serde_json::to_value(&report).expect("serialize report");
+    assert_eq!(encoded["telemetry"]["token_balance_diffs"][0]["mint"], mint);
+    assert_eq!(
+        encoded["telemetry"]["token_balance_diffs"][0]["pre_amount"],
+        1_000_000_u64
+    );
+    assert_eq!(
+        encoded["telemetry"]["token_balance_diffs"][0]["post_amount"],
+        250_000_u64
+    );
+    assert_eq!(
+        encoded["telemetry"]["token_balance_diffs"][0]["delta"],
+        "-750000"
+    );
+    assert_eq!(
+        encoded["telemetry"]["token_balance_diffs"][1]["delta"],
+        "5000000000000000000"
+    );
+
+    let decoded: RiskTelemetry = serde_json::from_value(encoded["telemetry"].clone())
+        .expect("telemetry with token_balance_diffs must round-trip");
+    assert_eq!(decoded.token_balance_diffs, diffs);
+
+    // Numeric deltas are accepted on input for forward/backward tolerance.
+    let numeric: TokenBalanceDiff = serde_json::from_str(
+        r#"{"mint":"MintNumeric11111111111111111111111111111111","pre_amount":10,"post_amount":4,"delta":-6}"#,
+    )
+    .expect("numeric delta must deserialize");
+    assert_eq!(numeric.delta, -6);
+
+    // Empty token_balance_diffs is omitted so older report shapes stay intact.
+    let empty_report = evaluate_request(&clean_request());
+    let empty_encoded = serde_json::to_value(&empty_report).expect("serialize report");
+    assert!(
+        empty_encoded["telemetry"].get("token_balance_diffs").is_none(),
+        "empty token_balance_diffs must be omitted from JSON"
+    );
+
+    // Legacy telemetry JSON without token_balance_diffs remains valid.
+    let legacy_telemetry: RiskTelemetry = serde_json::from_str(
+        r#"{"pre_sol_lamports":0,"post_sol_lamports":0,"sol_delta_lamports":0,"cpi_programs":[],"instruction_count":0}"#,
+    )
+    .expect("legacy telemetry without token_balance_diffs must deserialize");
+    assert!(legacy_telemetry.token_balance_diffs.is_empty());
 }

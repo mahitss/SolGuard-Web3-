@@ -3,14 +3,20 @@ use std::collections::BTreeMap;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use solguard_engine::{
-    AuthorityType, DecodeError, MAX_BASE64_INPUT_LEN, RiskSeverity, UNLIMITED_APPROVAL_THRESHOLD,
-    decode_base64_transaction, decode_base64_transaction_with_lookups, decode_transaction_bytes,
-    encode_pubkey, evaluate_risk, extract_lookup_table_keys, parse_lookup_table_account,
+    AuthorityType, DecodeError, MAX_BASE64_INPUT_LEN, RULE_TOKEN_2022_SENSITIVE_ACTION,
+    RiskSeverity, TOKEN_2022_PROGRAM_ID, UNLIMITED_APPROVAL_THRESHOLD, decode_base64_transaction,
+    decode_base64_transaction_with_lookups, decode_transaction_bytes, encode_pubkey,
+    evaluate_risk, extract_lookup_table_keys, parse_lookup_table_account,
 };
 
 const TOKEN_PROGRAM_BYTES: [u8; 32] = [
     0x06, 0xdd, 0xf6, 0xe1, 0xd7, 0x65, 0xa1, 0x93, 0xd9, 0xcb, 0xe1, 0x46, 0xce, 0xeb, 0x79, 0xac,
     0x1c, 0xb4, 0x85, 0xed, 0x5f, 0x5b, 0x37, 0x91, 0x3a, 0x8c, 0xf5, 0x85, 0x7e, 0xff, 0x00, 0xa9,
+];
+
+const TOKEN_2022_PROGRAM_BYTES: [u8; 32] = [
+    0x06, 0xdd, 0xf6, 0xe1, 0xee, 0x75, 0x8f, 0xde, 0x18, 0x42, 0x5d, 0xbc, 0xe4, 0x6c, 0xcd, 0xda,
+    0xb6, 0x1a, 0xfc, 0x4d, 0x83, 0xb9, 0x0d, 0x27, 0xfe, 0xbd, 0xf9, 0x28, 0xd8, 0xa1, 0x8b, 0xfc,
 ];
 
 struct Ix {
@@ -896,6 +902,7 @@ fn parse_lookup_table_account_parses_valid_layout_and_rejects_bounds_errors() {
     let second = key(22);
     let mut account_data = vec![0u8; 56];
     account_data[0..4].copy_from_slice(&1u32.to_le_bytes());
+    account_data[4..12].copy_from_slice(&u64::MAX.to_le_bytes());
     account_data.extend_from_slice(&first);
     account_data.extend_from_slice(&second);
 
@@ -922,6 +929,7 @@ fn parse_lookup_table_account_validates_program_state_discriminator() {
     for discriminator in [0u32, 2u32] {
         let mut data = vec![0u8; 56];
         data[0..4].copy_from_slice(&discriminator.to_le_bytes());
+        data[4..12].copy_from_slice(&u64::MAX.to_le_bytes());
         data.extend_from_slice(&address);
         let error = parse_lookup_table_account(&data)
             .expect_err("non-LookupTable account type discriminator must be rejected");
@@ -936,10 +944,189 @@ fn parse_lookup_table_account_validates_program_state_discriminator() {
     // `ProgramState::LookupTable` is discriminant 1; it must continue to pass.
     let mut valid = vec![0u8; 56];
     valid[0..4].copy_from_slice(&1u32.to_le_bytes());
+    valid[4..12].copy_from_slice(&u64::MAX.to_le_bytes());
     valid.extend_from_slice(&address);
     assert_eq!(
         parse_lookup_table_account(&valid).expect("discriminator 1 must parse"),
         vec![encode_pubkey(&address)]
+    );
+}
+
+#[test]
+fn parse_lookup_table_account_rejects_deactivated_tables() {
+    let address = key(24);
+
+    // Active tables use deactivation_slot == u64::MAX and must parse.
+    let mut active = vec![0u8; 56];
+    active[0..4].copy_from_slice(&1u32.to_le_bytes());
+    active[4..12].copy_from_slice(&u64::MAX.to_le_bytes());
+    active.extend_from_slice(&address);
+    assert_eq!(
+        parse_lookup_table_account(&active).expect("active LUT must parse"),
+        vec![encode_pubkey(&address)]
+    );
+
+    // A finite deactivation slot means the table is deactivating/deactivated.
+    for slot in [12_345u64, 0u64, u64::MAX - 1] {
+        let mut deactivated = active.clone();
+        deactivated[4..12].copy_from_slice(&slot.to_le_bytes());
+        let error = parse_lookup_table_account(&deactivated)
+            .expect_err("deactivated LUT must be rejected");
+        assert_eq!(error.code(), "lookup_table_deactivated");
+        assert!(
+            error.message().contains(&slot.to_string()),
+            "error message should include the deactivation slot {slot}: {}",
+            error.message()
+        );
+    }
+}
+
+#[test]
+fn token_2022_spl_instructions_decode_and_trigger_additive_rule() {
+    let signer = key(1);
+    let source = key(2);
+    let spender = key(3);
+    let destination = key(4);
+    let mint = key(5);
+    let keys = [
+        signer,
+        source,
+        spender,
+        destination,
+        mint,
+        TOKEN_2022_PROGRAM_BYTES,
+    ];
+    let program_index = 5u8;
+
+    let transfer = Ix {
+        program: program_index,
+        accounts: vec![1, 3, 0],
+        data: {
+            let mut data = vec![3u8];
+            data.extend_from_slice(&500u64.to_le_bytes());
+            data
+        },
+    };
+    let approve = Ix {
+        program: program_index,
+        accounts: vec![1, 2, 0],
+        data: {
+            let mut data = vec![4u8];
+            data.extend_from_slice(&250u64.to_le_bytes());
+            data
+        },
+    };
+    let set_authority = Ix {
+        program: program_index,
+        accounts: vec![1, 0],
+        data: {
+            let mut data = vec![6u8, 2u8];
+            data.extend_from_slice(&1u32.to_le_bytes());
+            data.extend_from_slice(&spender);
+            data
+        },
+    };
+    let close_account = Ix {
+        program: program_index,
+        accounts: vec![1, 3, 0],
+        data: vec![9u8],
+    };
+    let transfer_checked = Ix {
+        program: program_index,
+        accounts: vec![1, 4, 3, 0],
+        data: {
+            let mut data = vec![12u8];
+            data.extend_from_slice(&500u64.to_le_bytes());
+            data.push(6);
+            data
+        },
+    };
+    let approve_checked = Ix {
+        program: program_index,
+        accounts: vec![1, 4, 2, 0],
+        data: {
+            let mut data = vec![13u8];
+            data.extend_from_slice(&250u64.to_le_bytes());
+            data.push(6);
+            data
+        },
+    };
+
+    let instructions = [
+        transfer,
+        approve,
+        set_authority,
+        close_account,
+        transfer_checked,
+        approve_checked,
+    ];
+    let snapshot = decode_base64_transaction(&encoded_transaction(&keys, 1, 0, 1, &instructions))
+        .expect("decode Token-2022 instructions");
+    assert_eq!(snapshot.instructions.len(), 6);
+    for instruction in &snapshot.instructions {
+        assert_eq!(instruction.program_id, TOKEN_2022_PROGRAM_ID);
+    }
+    assert_eq!(snapshot.instructions[0].instruction_name, "Transfer");
+    assert_eq!(
+        snapshot.instructions[0].destination.as_deref(),
+        Some(encode_pubkey(&destination).as_str())
+    );
+    assert_eq!(snapshot.instructions[1].instruction_name, "Approve");
+    assert_eq!(snapshot.instructions[1].delegate_amount, Some(250));
+    assert_eq!(
+        snapshot.instructions[1].spender.as_deref(),
+        Some(encode_pubkey(&spender).as_str())
+    );
+    assert_eq!(snapshot.instructions[2].instruction_name, "SetAuthority");
+    assert_eq!(
+        snapshot.instructions[2].authority_type,
+        Some(AuthorityType::AccountOwner)
+    );
+    assert_eq!(
+        snapshot.instructions[2].authority_target.as_deref(),
+        Some(encode_pubkey(&spender).as_str())
+    );
+    assert_eq!(snapshot.instructions[3].instruction_name, "CloseAccount");
+    assert_eq!(
+        snapshot.instructions[3].destination.as_deref(),
+        Some(encode_pubkey(&destination).as_str())
+    );
+    assert_eq!(
+        snapshot.instructions[4].instruction_name,
+        "TransferChecked"
+    );
+    assert_eq!(
+        snapshot.instructions[4].destination.as_deref(),
+        Some(encode_pubkey(&destination).as_str())
+    );
+    assert_eq!(
+        snapshot.instructions[5].instruction_name,
+        "ApproveChecked"
+    );
+    assert_eq!(snapshot.instructions[5].delegate_amount, Some(250));
+    assert_eq!(
+        snapshot.instructions[5].spender.as_deref(),
+        Some(encode_pubkey(&spender).as_str())
+    );
+    assert_eq!(snapshot.closed_token_accounts.len(), 1);
+    assert_eq!(
+        snapshot.closed_token_accounts[0].destination,
+        encode_pubkey(&destination)
+    );
+
+    let report = evaluate_risk(&snapshot, &[]);
+    // SetAuthority to a non-allowlisted target (+80) plus the additive
+    // Token-2022 sensitive-action signal (+20) reach the 100 cap.
+    assert_eq!(report.score, 100);
+    assert_eq!(report.severity, RiskSeverity::CriticalBlock);
+    let rule_ids: Vec<&str> = report
+        .findings
+        .iter()
+        .map(|finding| finding.rule_id.as_str())
+        .collect();
+    assert!(
+        rule_ids.contains(&RULE_TOKEN_2022_SENSITIVE_ACTION),
+        "expected {RULE_TOKEN_2022_SENSITIVE_ACTION}, got {rule_ids:?}"
     );
 }
 

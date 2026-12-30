@@ -38,6 +38,10 @@ pub const LOOKUP_TABLE_HEADER_BYTES: usize = 56;
 /// Expected `ProgramState` account type discriminator (`u32` LE) stored in
 /// bytes `0..4` of a Solana Address Lookup Table account (`LookupTable = 1`).
 pub const LOOKUP_TABLE_ACCOUNT_TYPE: u32 = 1;
+/// Deactivation slot stored in bytes `4..12` of an active Address Lookup Table
+/// account. Any finite slot means the table has begun deactivation and must not
+/// be resolved.
+pub const LOOKUP_TABLE_ACTIVE_DEACTIVATION_SLOT: u64 = u64::MAX;
 
 /// Legacy SPL Token program ID.
 pub const TOKEN_PROGRAM_ID: &str = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
@@ -237,13 +241,17 @@ pub fn extract_lookup_table_keys(tx_base64: &str) -> Result<Vec<String>, DecodeE
 /// `12..20` last extended slot, `20` last extended slot start index,
 /// `21` authority option tag, `22..54` authority pubkey, `54..56` padding.
 /// The remaining header fields are skipped; the trailing region must be
-/// exactly divisible by 32 bytes.
+/// exactly divisible by 32 bytes. An active table must store
+/// [`LOOKUP_TABLE_ACTIVE_DEACTIVATION_SLOT`] (`u64::MAX`) in bytes `4..12`;
+/// finite deactivation slots are rejected so stale addresses are never
+/// resolved.
 ///
 /// # Errors
 ///
 /// Returns `lookup_table_truncated` when the data is shorter than 56 bytes,
 /// `invalid_lookup_table_account_type` when bytes `0..4` are not the
-/// `ProgramState::LookupTable` discriminator `1`, `lookup_table_misaligned`
+/// `ProgramState::LookupTable` discriminator `1`, `lookup_table_deactivated`
+/// when bytes `4..12` hold a finite deactivation slot, `lookup_table_misaligned`
 /// when the bytes after the header are not a multiple of 32, and
 /// `lookup_table_too_large` when more than [`MAX_LOOKUP_TABLE_ADDRESSES`]
 /// addresses are present.
@@ -274,6 +282,24 @@ pub fn parse_lookup_table_account(data: &[u8]) -> Result<Vec<String>, DecodeErro
             "invalid_lookup_table_account_type",
             format!(
                 "Address Lookup Table account type discriminator is {account_type}; expected {LOOKUP_TABLE_ACCOUNT_TYPE} (LookupTable)."
+            ),
+        ));
+    }
+    let deactivation_slot = data
+        .get(4..12)
+        .and_then(|slice| <[u8; 8]>::try_from(slice).ok())
+        .map(u64::from_le_bytes)
+        .ok_or_else(|| {
+            DecodeError::new(
+                "lookup_table_truncated",
+                "Address Lookup Table account data is missing the deactivation slot.",
+            )
+        })?;
+    if deactivation_slot != LOOKUP_TABLE_ACTIVE_DEACTIVATION_SLOT {
+        return Err(DecodeError::new(
+            "lookup_table_deactivated",
+            format!(
+                "Address Lookup Table is deactivated at slot {deactivation_slot}; active tables must use deactivation slot {LOOKUP_TABLE_ACTIVE_DEACTIVATION_SLOT}."
             ),
         ));
     }
@@ -419,6 +445,7 @@ fn decode_transaction_bytes_with_lookups(
         instructions,
         cpi_calls: Vec::new(),
         closed_token_accounts,
+        token_balance_diffs: Vec::new(),
     })
 }
 

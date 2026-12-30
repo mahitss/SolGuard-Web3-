@@ -198,11 +198,12 @@ function TelemetryPanel({
         : "text-slate-400";
   const instructionLabel =
     telemetry.instruction_count === 1 ? "instruction" : "instructions";
+  const tokenBalanceDiffs = telemetry.token_balance_diffs ?? [];
 
   return (
     <section
       aria-labelledby="telemetry-heading"
-      className="rounded-xl border border-slate-800 bg-slate-950/60 p-5"
+      className="min-w-0 rounded-xl border border-slate-800 bg-slate-950/60 p-5"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
@@ -279,6 +280,65 @@ function TelemetryPanel({
           </ul>
         )}
       </div>
+
+      {tokenBalanceDiffs.length > 0 ? (
+        <div className="mt-4">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+            Token Balance Diffs
+          </p>
+          <div className="mt-2 w-full min-w-0 max-w-full overflow-x-auto rounded-lg border border-slate-800">
+            <table className="w-full border-collapse text-left font-mono text-[11px]">
+              <thead className="bg-slate-900/70 text-slate-500">
+                <tr>
+                  <th scope="col" className="px-2.5 py-1.5 font-semibold">
+                    Mint
+                  </th>
+                  <th scope="col" className="px-2.5 py-1.5 text-right font-semibold">
+                    Pre
+                  </th>
+                  <th scope="col" className="px-2.5 py-1.5 text-right font-semibold">
+                    Post
+                  </th>
+                  <th scope="col" className="px-2.5 py-1.5 text-right font-semibold">
+                    Delta
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {tokenBalanceDiffs.map((diff, index) => {
+                  const isZero = /^-?0+$/.test(diff.delta);
+                  const deltaClass = isZero
+                    ? "text-slate-400"
+                    : diff.delta.startsWith("-")
+                      ? "text-red-300"
+                      : "text-emerald-300";
+                  return (
+                    <tr
+                      key={`${diff.mint}-${index}`}
+                      className="border-t border-slate-800/80"
+                    >
+                      <td className="max-w-[16rem] px-2.5 py-1.5 align-top text-sky-300">
+                        <code className="break-all">{diff.mint}</code>
+                      </td>
+                      <td className="px-2.5 py-1.5 text-right align-top text-slate-300">
+                        {diff.pre_amount}
+                      </td>
+                      <td className="px-2.5 py-1.5 text-right align-top text-slate-300">
+                        {diff.post_amount}
+                      </td>
+                      <td
+                        className={`px-2.5 py-1.5 text-right align-top font-semibold ${deltaClass}`}
+                      >
+                        {diff.delta}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : null}
     </section>
   );
 }
@@ -288,7 +348,7 @@ function ReportState({ report }: { report: RiskReport }) {
   const findingCount = report.findings.length;
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex min-w-0 flex-col gap-6">
       <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
@@ -402,7 +462,7 @@ export function RiskReportPanel({
   return (
     <section
       aria-labelledby="report-heading"
-      className="flex flex-col rounded-2xl border border-slate-800 bg-slate-900/50"
+      className="flex min-w-0 flex-col rounded-2xl border border-slate-800 bg-slate-900/50"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-5 py-4 sm:px-6">
         <div>

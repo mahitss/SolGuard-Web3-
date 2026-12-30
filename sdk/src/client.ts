@@ -6,6 +6,7 @@ import type {
   RiskReport,
   RiskSeverity,
   RiskTelemetry,
+  TokenBalanceDiff,
 } from "./types.ts";
 
 export const DEFAULT_GATEWAY_URL = "http://127.0.0.1:8080";
@@ -146,6 +147,19 @@ function isSignedInteger(value: unknown): value is number {
   );
 }
 
+const SIGNED_DECIMAL_STRING = /^-?\d+$/;
+
+function isTokenBalanceDiff(value: unknown): value is TokenBalanceDiff {
+  return (
+    isRecord(value) &&
+    typeof value.mint === "string" &&
+    isNonNegativeInteger(value.pre_amount) &&
+    isNonNegativeInteger(value.post_amount) &&
+    typeof value.delta === "string" &&
+    SIGNED_DECIMAL_STRING.test(value.delta)
+  );
+}
+
 function isRiskTelemetry(value: unknown): value is RiskTelemetry {
   return (
     isRecord(value) &&
@@ -154,7 +168,10 @@ function isRiskTelemetry(value: unknown): value is RiskTelemetry {
     isSignedInteger(value.sol_delta_lamports) &&
     Array.isArray(value.cpi_programs) &&
     value.cpi_programs.every((programId) => typeof programId === "string") &&
-    isNonNegativeInteger(value.instruction_count)
+    isNonNegativeInteger(value.instruction_count) &&
+    (value.token_balance_diffs === undefined ||
+      (Array.isArray(value.token_balance_diffs) &&
+        value.token_balance_diffs.every(isTokenBalanceDiff)))
   );
 }
 

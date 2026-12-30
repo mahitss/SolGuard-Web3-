@@ -73,6 +73,8 @@ fn legacy_transaction_with_signer() -> String {
 fn lookup_table_account_base64(addresses: &[[u8; 32]]) -> String {
     let mut data = vec![0u8; 56];
     data[0..4].copy_from_slice(&1u32.to_le_bytes());
+    // Active lookup tables store u64::MAX in the deactivation slot.
+    data[4..12].copy_from_slice(&u64::MAX.to_le_bytes());
     for address in addresses {
         data.extend_from_slice(address);
     }

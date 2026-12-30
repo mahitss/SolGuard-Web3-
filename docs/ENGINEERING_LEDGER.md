@@ -27,7 +27,8 @@ This ledger records milestone decisions, status, and verification evidence under
 | SG-M008.1 | Merge SG-M007.2 + Token-2022 / Deep Threat Rules & RPC Inner-CPI Extraction | Complete (fast-forward merged into local `main` at `0105577`) |
 | SG-M008.2 | Merge SG-M008.1 + Additive RiskReport Telemetry & Balance Diff / CPI Inspector UI | Complete (fast-forward merged into local `main` at `4be27e2`) |
 | SG-M009.1 | Merge SG-M008.2 + v0 Address Lookup Table Resolution via RPC (`getMultipleAccounts`) | Complete (fast-forward merged into `main` at `b029402` and pushed) |
-| SG-M009.2 | Merge SG-M009.1 + LUT Account Type Validation & Playwright Browser E2E Suite | Complete (fast-forward merged into `main` at `564cafd` and pushed) |
+| SG-M009.2 | Merge SG-M009.1 + LUT Account Type Validation & Playwright Browser E2E Suite | Complete (fast-forward merged into `main` at `564cafd` and pushed; ledger update at `abdd149`) |
+| SG-M010.1 | Deactivated LUT Rejection, Token-2022 Sensitive-Action Rule, Optional Token Balance Diffs & UI | Complete locally on `feat/sg-m010-1-token-diffs-and-lut` (not merged or pushed) |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 
@@ -1008,7 +1009,7 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 
 **Date:** 2026-12-30
 
-**Branch:** `feat/sg-m009-2-lut-and-e2e` created from local `main` at `cb9d764` (which contains SG-M009.1 `b029402`); fast-forward merged into `main` at `564cafd` and pushed to `origin`.
+**Branch:** `feat/sg-m009-2-lut-and-e2e` created from local `main` at `cb9d764` (which contains SG-M009.1 `b029402`); fast-forward merged into `main` at `564cafd` and pushed to `origin`; ledger update committed and pushed to `origin/main` at `abdd149`.
 
 **Scope:** `engine/src/decoder.rs`, `engine/src/lib.rs`, `engine/tests/decoder.rs`, `web/components/Playground.tsx`, `web/package.json`, `web/playwright.config.ts`, `web/e2e/console.spec.ts`, `pnpm-lock.yaml`, `.gitignore`, and `docs/ENGINEERING_LEDGER.md`. `gateway/` and `sdk/` were not modified. No new external Rust crates were added.
 
@@ -1055,6 +1056,65 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 - **Build prerequisite:** `pnpm build` must run before `pnpm test:e2e` because the Playwright `webServer` starts the production Next.js server.
 - Existing outstanding items: gateway in-memory rate limiting, distributed observability/metrics/tracing, and Dodo Payments test-mode / hosted URL verification.
 - Branch merged into `main` at `564cafd` and pushed to `origin`.
+
+## SG-M010.1 — Deactivated LUT Rejection, Token-2022 Sensitive-Action Rule, Optional Token Balance Diffs & UI
+
+**Status:** Complete locally on branch `feat/sg-m010-1-token-diffs-and-lut` (committed locally; not merged or pushed)
+
+**Date:** 2026-12-30
+
+**Branch:** `feat/sg-m010-1-token-diffs-and-lut` created from local `main` at `abdd149` (which contains SG-M009.2 `564cafd` and its ledger update).
+
+**Scope:** `engine/src/decoder.rs`, `engine/src/lib.rs`, `engine/src/rules.rs`, `engine/src/types.rs`, `engine/tests/decoder.rs`, `engine/tests/json_api.rs`, `engine/tests/risk_engine.rs`, `engine/tests/rpc.rs`, `sdk/src/client.ts`, `sdk/src/index.ts`, `sdk/src/types.ts`, `sdk/test/client.test.mjs`, `web/components/RiskReportPanel.tsx`, `web/e2e/console.spec.ts`, and `docs/ENGINEERING_LEDGER.md`. `gateway/` was not modified. No new external Rust crates or npm packages were added.
+
+**Delivered — Deactivated LUT Rejection (`engine/`):**
+
+- Added `LOOKUP_TABLE_ACTIVE_DEACTIVATION_SLOT: u64 = u64::MAX` (re-exported from `engine/src/lib.rs`).
+- `parse_lookup_table_account` now reads bytes `4..12` as little-endian `u64` after header length and account-type discriminator validation but before address parsing. Active tables (`u64::MAX`) continue to parse; any finite deactivation slot is rejected with structured `DecodeError` code `lookup_table_deactivated` and a message including the observed slot.
+- Existing bounds/alignment/cap checks remain unchanged (56-byte minimum, discriminator `1`, 32-byte alignment, 256-address cap).
+- RPC `getMultipleAccounts` maps the parser error to `502 rpc_invalid_account_data` automatically. RPC test fixtures now stamp active (`u64::MAX`) deactivation slots.
+- `engine/tests/decoder.rs`: `parse_lookup_table_account_rejects_deactivated_tables` verifies `u64::MAX` passes and finite slots `12345`, `0`, and `u64::MAX - 1` are rejected with `lookup_table_deactivated`.
+
+**Delivered — Token-2022 Decoding & Additive Rule (`engine/`):**
+
+- Exported `TOKEN_2022_PROGRAM_ID = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"` (alongside `TOKEN_PROGRAM_ID`) from `engine/src/lib.rs`.
+- The decoder routes both legacy SPL Token and Token-2022 to standard SPL instruction layouts for `Transfer`, `Approve`, `SetAuthority`, `CloseAccount`, `TransferChecked`, and `ApproveChecked`.
+- Added rule `RULE_TOKEN_2022_SENSITIVE_ACTION` with additive impact `TOKEN_2022_SENSITIVE_ACTION_IMPACT = 25`. The +25 impact was chosen so a standalone match lands in the existing 25–64 `Caution` severity band (the example `+20` would score `Safe` under current bands).
+- The rule flags non-allowlisted, non-signer counterparties for Token-2022 `Approve` / `ApproveChecked` (spender), `SetAuthority` (new authority), and `CloseAccount` (destination). It skips legacy SPL Token instructions, skips incomplete decoded fields, emits at most one finding per evaluation with deduplicated evidence, and preserves saturating addition plus the 100-point cap in rule order (8th).
+- Finding reason documents that Token-2022 extensions such as transfer hooks or permanent delegates can override normal SPL Token assumptions.
+- `engine/tests/decoder.rs`: `token_2022_spl_instructions_decode_and_trigger_additive_rule` decodes all six standard instructions under Token-2022 (including a Token-2022 `CloseAccount` and `SetAuthority`) and verifies decoding fields plus the additive rule.
+- `engine/tests/risk_engine.rs`: added tests for standalone caution, deduplication/multi-instruction evidence, extension warning text, combining with legacy rules at the 100 cap, and allowlisted/signer/legacy-SPL/incomplete exclusions.
+
+**Delivered — Optional SPL Token Balance Diffs (`engine/`, `sdk/`, `web/`):**
+
+- Added Rust `TokenBalanceDiff { mint: String, pre_amount: u64, post_amount: u64, delta: i128 }` (re-exported from `engine/src/lib.rs`). `delta` is serialized as an exact signed decimal string (`post_amount - pre_amount`) and deserializes from either a signed decimal string or an integer.
+- Added optional `token_balance_diffs: Vec<TokenBalanceDiff>` with `#[serde(default, skip_serializing_if = "Vec::is_empty")]` to `SimulationSnapshot` (pass-through input) and `RiskTelemetry` (wire output). Older JSON requests/telemetry without the field remain valid; empty diffs are omitted from JSON.
+- `engine/tests/json_api.rs`: `risk_report_json_serializes_token_balance_diffs_and_omits_when_empty` covers exact string serialization (including values beyond JS safe integers), telemetry round-trip, numeric delta tolerance, omission when empty, and legacy telemetry deserialization.
+- SDK `TokenBalanceDiff` type exported (`sdk/src/index.ts`), optional `token_balance_diffs` added to `RiskTelemetry` and `SimulationSnapshot`, and `isRiskTelemetry` validates optional arrays (string mint, non-negative integer pre/post, signed decimal string delta) while accepting legacy telemetry without the field. `sdk/test/client.test.mjs` adds coverage for reports with/without token diffs and malformed token-diff shapes.
+- Web `TelemetryPanel` renders a compact `Token Balance Diffs` table only when `telemetry.token_balance_diffs` is non-empty (Mint, Pre, Post, Delta with sign-based color). Added `min-w-0`/`overflow-x-auto` containment so wide mint values do not overflow mobile viewports.
+- Playwright mock report for `Full SOL Drain` now includes two token diffs (including a value beyond `Number.MAX_SAFE_INTEGER`); `web/e2e/console.spec.ts` asserts the table, mint, exact delta strings, and asserts the table is absent when diffs are empty/omitted.
+
+**Verification evidence:**
+
+| Check | Working directory | Command | Result |
+| --- | --- | --- | --- |
+| Engine tests | `engine/` | `cargo test --locked --all-targets` | Pass — 119 tests (lib 16, main 0, decoder 37, json_api 17, risk_engine 43, rpc 6), 0 failed, exit 0 |
+| SDK tests | `sdk/` | `pnpm test` | Pass — 25/25 tests, exit 0 |
+| Web typecheck | `web/` | `pnpm typecheck` | Pass — exit 0 |
+| Web build | `web/` | `pnpm build` | Pass — Next.js 16.5.3 production build succeeded, exit 0 |
+| Playwright E2E | `web/` | `pnpm test:e2e` | Pass — 12/12 tests (6 desktop + 6 mobile), exit 0 |
+| Forbidden construct scan | repository root | PowerShell `Select-String` over `engine/src/*.rs` for `unsafe`, `.unwrap(`, `.expect(`, `panic!`, `unreachable!`, `todo!`, `unimplemented!` | Pass — 0 matches |
+| `dangerouslySetInnerHTML` scan | repository root | PowerShell `Select-String` over `web/components/*.tsx`, `web/app/*.tsx` | Pass — 0 matches |
+| Gateway untouched | repository root | `git diff -- gateway` | Pass — no diff |
+
+**Known limitations / remaining (for next phase):**
+
+- **Token diff source:** `token_balance_diffs` is additive pass-through data from `SimulationSnapshot` / `EvaluateRequest`; the live RPC simulation adapter still enriches only SOL balances and does not parse SPL token pre/post balances yet.
+- **Token-2022 extension state:** the decoder recognizes standard SPL instruction tags under Token-2022, but extension-specific account state (transfer hooks, permanent delegates, transfer fees, default-frozen state) is not parsed; the rule surfaces a generic Caution signal for sensitive non-allowlisted actions instead.
+- **LUT header semantics:** deactivation slot is now rejected, but the lookup table authority field (bytes `12..44`) is still not validated.
+- **Live RPC:** no live Devnet/Mainnet RPC smoke test; engine RPC tests use local mock servers.
+- **Branch state:** `feat/sg-m010-1-token-diffs-and-lut` is committed locally only per instruction; it is not merged into `main` and not pushed.
+- Existing outstanding items remain: gateway in-memory rate limiting, distributed observability/metrics/tracing, and Dodo Payments test-mode / hosted URL verification.
 
 ## Update protocol
 

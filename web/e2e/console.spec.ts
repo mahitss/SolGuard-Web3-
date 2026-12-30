@@ -22,12 +22,20 @@ interface RiskFindingWire {
   reason: string;
 }
 
+interface TokenBalanceDiffWire {
+  mint: string;
+  pre_amount: number;
+  post_amount: number;
+  delta: string;
+}
+
 interface RiskTelemetryWire {
   pre_sol_lamports: number;
   post_sol_lamports: number;
   sol_delta_lamports: number;
   cpi_programs: string[];
   instruction_count: number;
+  token_balance_diffs?: TokenBalanceDiffWire[];
 }
 
 interface RiskReportWire {
@@ -148,6 +156,20 @@ function simulateReport(body: Record<string, unknown> | null): RiskReportWire {
           "CpiProgramBeta1111111111111111111111111111111",
         ],
         instruction_count: 3,
+        token_balance_diffs: [
+          {
+            mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+            pre_amount: 1_000_000,
+            post_amount: 250_000,
+            delta: "-750000",
+          },
+          {
+            mint: "MintLarge1111111111111111111111111111111111",
+            pre_amount: 0,
+            post_amount: 4_000_000_000_000_000_000,
+            delta: "5000000000000000000",
+          },
+        ],
       },
     };
   }
@@ -404,6 +426,18 @@ test("risk telemetry renders signed SOL delta styling, CPI programs, and instruc
     }),
   ).toBeVisible();
   await expect(page.getByText("3 instructions", { exact: true })).toBeVisible();
+  await expect(page.getByText("Token Balance Diffs", { exact: true })).toBeVisible();
+  const tokenTable = page.getByRole("table");
+  await expect(tokenTable).toBeVisible();
+  await expect(
+    tokenTable.getByText("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(tokenTable.getByText("-750000", { exact: true })).toBeVisible();
+  await expect(
+    tokenTable.getByText("5000000000000000000", { exact: true }),
+  ).toBeVisible();
 
   await page
     .getByRole("button", {
@@ -420,6 +454,8 @@ test("risk telemetry renders signed SOL delta styling, CPI programs, and instruc
     }),
   ).toBeVisible();
   await expect(page.getByText("2 instructions", { exact: true })).toBeVisible();
+  // Empty/omitted token diffs do not render the table.
+  await expect(page.getByText("Token Balance Diffs", { exact: true })).toHaveCount(0);
   expect(postRequests(harness, "/v1/simulate")).toHaveLength(2);
 });
 

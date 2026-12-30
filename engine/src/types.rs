@@ -70,6 +70,25 @@ pub struct ClosedAccount {
     pub rent_lamports: u64,
 }
 
+/// Optional SPL token balance change for one mint.
+///
+/// `delta` is stored as `i128` for exact arithmetic and serialized as an exact
+/// signed decimal string (`post_amount - pre_amount`) so values beyond
+/// JavaScript's safe integer range survive JSON transport without precision
+/// loss. The deserializer accepts either a signed decimal string or an integer.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TokenBalanceDiff {
+    /// SPL token mint address (base58).
+    pub mint: String,
+    /// Token balance before the transaction, in base units.
+    pub pre_amount: u64,
+    /// Token balance after the transaction, in base units.
+    pub post_amount: u64,
+    /// Signed balance change (`post_amount - pre_amount`).
+    #[serde(with = "i128_decimal_string")]
+    pub delta: i128,
+}
+
 /// Decoded summary of the state a simulated transaction would produce.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SimulationSnapshot {
@@ -87,6 +106,10 @@ pub struct SimulationSnapshot {
     pub cpi_calls: Vec<CpiCall>,
     /// Token accounts closed by the transaction.
     pub closed_token_accounts: Vec<ClosedAccount>,
+    /// Optional SPL token balance changes by mint. Older requests without this
+    /// field deserialize to an empty vector.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub token_balance_diffs: Vec<TokenBalanceDiff>,
 }
 
 /// JSON request envelope accepted by the evaluator boundary.
@@ -162,6 +185,10 @@ pub struct RiskTelemetry {
     pub cpi_programs: Vec<String>,
     /// Number of top-level instructions in the snapshot.
     pub instruction_count: usize,
+    /// Optional SPL token balance changes by mint. Omitted from JSON when
+    /// empty so older response shapes remain valid.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub token_balance_diffs: Vec<TokenBalanceDiff>,
 }
 
 /// Deterministic outcome of evaluating a [`SimulationSnapshot`].
@@ -177,6 +204,66 @@ pub struct RiskReport {
     /// JSON when absent so older response shapes remain valid.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub telemetry: Option<RiskTelemetry>,
+}
+
+mod i128_decimal_string {
+    use std::fmt;
+
+    use serde::de::{self, Visitor};
+    use serde::{Deserializer, Serializer};
+
+    pub fn serialize<S>(value: &i128, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.serialize_str(&value.to_string())
+    }
+
+    pub fn deserialize<'de, D>(deserializer: D) -> Result<i128, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct I128ValueVisitor;
+
+        impl<'de> Visitor<'de> for I128ValueVisitor {
+            type Value = i128;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a signed integer or signed decimal integer string")
+            }
+
+            fn visit_i64<E>(self, value: i64) -> Result<Self::Value, E> {
+                Ok(i128::from(value))
+            }
+
+            fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E> {
+                Ok(i128::from(value))
+            }
+
+            fn visit_i128<E>(self, value: i128) -> Result<Self::Value, E> {
+                Ok(value)
+            }
+
+            fn visit_u128<E>(self, value: u128) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                i128::try_from(value)
+                    .map_err(|_| E::custom("token amount delta exceeds the i128 range"))
+            }
+
+            fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                value
+                    .parse::<i128>()
+                    .map_err(|_| E::custom("token amount delta is not a signed integer string"))
+            }
+        }
+
+        deserializer.deserialize_any(I128ValueVisitor)
+    }
 }
 
 #[cfg(test)]

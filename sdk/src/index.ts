@@ -20,6 +20,7 @@ export type {
   RiskSeverity,
   RiskTelemetry,
   SimulationSnapshot,
+  TokenBalanceDiff,
 } from "./types.ts";
 
 export const SDK_VERSION = "0.1.0" as const;

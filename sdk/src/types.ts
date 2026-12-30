@@ -30,6 +30,20 @@ export interface ClosedAccount {
   rent_lamports: number;
 }
 
+/**
+ * Exact SPL token balance change for one mint.
+ *
+ * `delta` is a signed decimal string (`post_amount - pre_amount`) so values
+ * beyond `Number.MAX_SAFE_INTEGER` survive JSON transport without precision
+ * loss.
+ */
+export interface TokenBalanceDiff {
+  mint: string;
+  pre_amount: number;
+  post_amount: number;
+  delta: string;
+}
+
 export interface SimulationSnapshot {
   signer_pubkey: string;
   pre_sol_lamports: number;
@@ -38,6 +52,7 @@ export interface SimulationSnapshot {
   instructions: InstructionSummary[];
   cpi_calls: CpiCall[];
   closed_token_accounts: ClosedAccount[];
+  token_balance_diffs?: TokenBalanceDiff[] | undefined;
 }
 
 export interface EvaluateRequest {
@@ -72,6 +87,7 @@ export interface RiskTelemetry {
   sol_delta_lamports: number;
   cpi_programs: string[];
   instruction_count: number;
+  token_balance_diffs?: TokenBalanceDiff[] | undefined;
 }
 
 export interface RiskReport {

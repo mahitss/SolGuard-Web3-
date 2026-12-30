@@ -465,9 +465,27 @@ test("simulate() parses RiskReports both with and without optional telemetry", a
     cpi_programs: ["TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"],
     instruction_count: 2,
   };
+  const telemetryWithTokenDiffs = {
+    ...telemetry,
+    token_balance_diffs: [
+      {
+        mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+        pre_amount: 1_000_000,
+        post_amount: 250_000,
+        delta: "-750000",
+      },
+      {
+        mint: "MintLarge1111111111111111111111111111111111",
+        pre_amount: 0,
+        post_amount: 9_007_199_254_740_992,
+        delta: "9007199254740992",
+      },
+    ],
+  };
   const reports = [
     SAFE_REPORT,
     { ...SAFE_REPORT, telemetry },
+    { ...SAFE_REPORT, telemetry: telemetryWithTokenDiffs },
   ];
 
   for (const responseReport of reports) {
@@ -501,6 +519,71 @@ test("simulate() rejects a RiskReport with malformed telemetry", async () => {
         sol_delta_lamports: 0,
         cpi_programs: [42],
         instruction_count: 0,
+      },
+    },
+    {
+      ...SAFE_REPORT,
+      telemetry: {
+        pre_sol_lamports: 0,
+        post_sol_lamports: 0,
+        sol_delta_lamports: 0,
+        cpi_programs: [],
+        instruction_count: 0,
+        token_balance_diffs: "not-an-array",
+      },
+    },
+    {
+      ...SAFE_REPORT,
+      telemetry: {
+        pre_sol_lamports: 0,
+        post_sol_lamports: 0,
+        sol_delta_lamports: 0,
+        cpi_programs: [],
+        instruction_count: 0,
+        token_balance_diffs: [
+          {
+            mint: "MintA",
+            pre_amount: 10,
+            post_amount: 5,
+            delta: -5,
+          },
+        ],
+      },
+    },
+    {
+      ...SAFE_REPORT,
+      telemetry: {
+        pre_sol_lamports: 0,
+        post_sol_lamports: 0,
+        sol_delta_lamports: 0,
+        cpi_programs: [],
+        instruction_count: 0,
+        token_balance_diffs: [
+          {
+            mint: "MintB",
+            pre_amount: -1,
+            post_amount: 5,
+            delta: "5",
+          },
+        ],
+      },
+    },
+    {
+      ...SAFE_REPORT,
+      telemetry: {
+        pre_sol_lamports: 0,
+        post_sol_lamports: 0,
+        sol_delta_lamports: 0,
+        cpi_programs: [],
+        instruction_count: 0,
+        token_balance_diffs: [
+          {
+            mint: "MintC",
+            pre_amount: 10,
+            post_amount: 5,
+            delta: "not-a-number",
+          },
+        ],
       },
     },
   ];
