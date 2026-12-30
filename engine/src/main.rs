@@ -25,8 +25,9 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use solguard_engine::{
-    CpiCall, DecodeError, EvaluateRequest, RpcError, decode_base64_transaction, evaluate_risk,
-    health, rpc_url_from_env, rpc::DEFAULT_RPC_TIMEOUT,
+    CpiCall, DecodeError, EvaluateRequest, RpcError, decode_base64_transaction,
+    decode_base64_transaction_with_lookups, evaluate_risk, extract_lookup_table_keys, health,
+    rpc::DEFAULT_RPC_TIMEOUT, rpc_url_from_env,
 };
 
 /// Hard cap applied before any JSON parsing (1 MiB).
@@ -353,12 +354,17 @@ fn evaluate_request_bytes(input: &[u8]) -> Result<Vec<u8>, EvaluationError> {
 /// Enforces the 1 MiB cap before parsing and decodes a JSON
 /// `DecodeEvaluateRequest` into JSON `RiskReport` bytes.
 ///
-/// When `simulate_rpc` is true and `SOLANA_RPC_URL` is configured, the decoded
-/// snapshot is enriched with real pre/post SOL lamport balances from a JSON-RPC
+/// When `simulate_rpc` is true and `SOLANA_RPC_URL` is configured, a v0
+/// transaction that references Address Lookup Table accounts first resolves
+/// its declared tables via JSON-RPC `getMultipleAccounts` (`encoding: base64`)
+/// and re-decodes with the resolved addresses. The decoded snapshot is then
+/// enriched with real pre/post SOL lamport balances from a JSON-RPC
 /// `simulateTransaction` call before risk evaluation. When `simulate_rpc` is
 /// true but `SOLANA_RPC_URL` is unset, returns a `503 rpc_not_configured`
 /// error. RPC failures return `502`/`504` structured errors and never
-/// fabricate zero balances as if simulation succeeded.
+/// fabricate zero balances as if simulation succeeded. Offline requests
+/// (`simulate_rpc: false`) never perform RPC calls and still return
+/// `unresolved_lookup_account` for unloaded tables.
 fn decode_evaluate_request_bytes(input: &[u8]) -> Result<Vec<u8>, EvaluationError> {
     if input.len() > MAX_INPUT_BYTES {
         return Err(EvaluationError::PayloadTooLarge);
@@ -366,8 +372,27 @@ fn decode_evaluate_request_bytes(input: &[u8]) -> Result<Vec<u8>, EvaluationErro
 
     let request: DecodeEvaluateRequest =
         serde_json::from_slice(input).map_err(|_| EvaluationError::InvalidDecodeJson)?;
-    let mut snapshot =
-        decode_base64_transaction(&request.tx_base64).map_err(EvaluationError::Decode)?;
+    let decoded = decode_base64_transaction(&request.tx_base64);
+    let mut snapshot = match decoded {
+        Ok(snapshot) => snapshot,
+        Err(error) if request.simulate_rpc && error.code() == "unresolved_lookup_account" => {
+            let table_keys = extract_lookup_table_keys(&request.tx_base64)
+                .map_err(EvaluationError::Decode)?;
+            let rpc_url = rpc_url_from_env()
+                .map_err(|_| EvaluationError::RpcError(RpcError::InvalidUrl))?;
+            let Some(rpc_url) = rpc_url else {
+                return Err(EvaluationError::RpcNotConfigured);
+            };
+            let client =
+                solguard_engine::rpc::SolanaRpcClient::new(rpc_url, DEFAULT_RPC_TIMEOUT);
+            let lookup_accounts = client
+                .get_multiple_accounts(&table_keys)
+                .map_err(EvaluationError::RpcError)?;
+            decode_base64_transaction_with_lookups(&request.tx_base64, &lookup_accounts)
+                .map_err(EvaluationError::Decode)?
+        }
+        Err(error) => return Err(EvaluationError::Decode(error)),
+    };
 
     if request.simulate_rpc {
         let rpc_url = rpc_url_from_env().map_err(|_| EvaluationError::RpcError(RpcError::InvalidUrl))?;

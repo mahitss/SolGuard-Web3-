@@ -1,8 +1,11 @@
+use std::collections::BTreeMap;
+
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use solguard_engine::{
     AuthorityType, DecodeError, MAX_BASE64_INPUT_LEN, RiskSeverity, UNLIMITED_APPROVAL_THRESHOLD,
-    decode_base64_transaction, decode_transaction_bytes, encode_pubkey, evaluate_risk,
+    decode_base64_transaction, decode_base64_transaction_with_lookups, decode_transaction_bytes,
+    encode_pubkey, evaluate_risk, extract_lookup_table_keys, parse_lookup_table_account,
 };
 
 const TOKEN_PROGRAM_BYTES: [u8; 32] = [
@@ -778,4 +781,195 @@ fn v0_lookup_section_compact_u16_overflow_is_rejected() {
     bytes.extend_from_slice(&key(9));
     bytes.extend_from_slice(&[0xff, 0xff, 0xff]);
     assert_decode_error(&STANDARD.encode(bytes), "invalid_compact_u16");
+}
+
+#[test]
+fn decode_base64_transaction_with_lookups_resolves_set_authority() {
+    let signer = key(1);
+    let token_account = key(2);
+    let attacker = key(3);
+    let mut data = vec![6u8, 0u8];
+    data.extend_from_slice(&1u32.to_le_bytes());
+    data.extend_from_slice(&attacker);
+    // Static key: signer (index 0). Writable lookup account: token_account
+    // (index 1). Readonly lookup account: SPL Token program (index 2).
+    let instructions = [Ix {
+        program: 2,
+        accounts: vec![1, 0],
+        data,
+    }];
+    let lookups = [LookupTable {
+        key: key(9),
+        writable_indexes: vec![0],
+        readonly_indexes: vec![1],
+    }];
+    let tx = encoded_v0_transaction(&[signer], 1, 0, 0, &instructions, &lookups);
+
+    // Offline decoding without lookup data must still report unresolved.
+    assert_decode_error(&tx, "unresolved_lookup_account");
+    assert_eq!(
+        extract_lookup_table_keys(&tx).expect("extract lookup table keys"),
+        vec![encode_pubkey(&key(9))]
+    );
+
+    let mut lookup_accounts = BTreeMap::new();
+    lookup_accounts.insert(
+        encode_pubkey(&key(9)),
+        vec![
+            encode_pubkey(&token_account),
+            encode_pubkey(&TOKEN_PROGRAM_BYTES),
+        ],
+    );
+
+    let snapshot = decode_base64_transaction_with_lookups(&tx, &lookup_accounts)
+        .expect("decode SetAuthority with lookup table data");
+    assert_eq!(snapshot.signer_pubkey, encode_pubkey(&signer));
+    assert_eq!(snapshot.instructions.len(), 1);
+    assert_eq!(snapshot.instructions[0].instruction_name, "SetAuthority");
+    assert_eq!(
+        snapshot.instructions[0].authority_target.as_deref(),
+        Some(encode_pubkey(&attacker).as_str())
+    );
+
+    let report = evaluate_risk(&snapshot, &[]);
+    assert_eq!(report.score, 80);
+    assert_eq!(report.severity, RiskSeverity::CriticalBlock);
+    assert_eq!(report.findings[0].rule_id, "SET_AUTHORITY_UNAUTHORIZED");
+}
+
+#[test]
+fn decode_base64_transaction_with_lookups_orders_writable_then_readonly_across_tables() {
+    let signer = key(1);
+    let source = key(2);
+    let spender = key(3);
+    let readonly_a = key(4);
+    let mut data = vec![4u8];
+    data.extend_from_slice(&5_000u64.to_le_bytes());
+    // Combined account order: static signer, all writable lookup accounts
+    // (table A source, table B spender), then all readonly lookup accounts
+    // (table A readonly_a, table B Token program).
+    let instructions = [Ix {
+        program: 4,
+        accounts: vec![1, 2, 0],
+        data,
+    }];
+    let lookups = [
+        LookupTable {
+            key: key(9),
+            writable_indexes: vec![0],
+            readonly_indexes: vec![1],
+        },
+        LookupTable {
+            key: key(10),
+            writable_indexes: vec![0],
+            readonly_indexes: vec![1],
+        },
+    ];
+    let tx = encoded_v0_transaction(&[signer], 1, 0, 0, &instructions, &lookups);
+
+    let mut lookup_accounts = BTreeMap::new();
+    lookup_accounts.insert(
+        encode_pubkey(&key(9)),
+        vec![encode_pubkey(&source), encode_pubkey(&readonly_a)],
+    );
+    lookup_accounts.insert(
+        encode_pubkey(&key(10)),
+        vec![
+            encode_pubkey(&spender),
+            encode_pubkey(&TOKEN_PROGRAM_BYTES),
+        ],
+    );
+
+    let snapshot = decode_base64_transaction_with_lookups(&tx, &lookup_accounts)
+        .expect("decode Approve with two lookup tables");
+    assert_eq!(snapshot.instructions.len(), 1);
+    assert_eq!(snapshot.instructions[0].instruction_name, "Approve");
+    assert_eq!(
+        snapshot.instructions[0].spender.as_deref(),
+        Some(encode_pubkey(&spender).as_str())
+    );
+}
+
+#[test]
+fn parse_lookup_table_account_parses_valid_layout_and_rejects_bounds_errors() {
+    let first = key(21);
+    let second = key(22);
+    let mut account_data = vec![0u8; 56];
+    account_data[0..4].copy_from_slice(&1u32.to_le_bytes());
+    account_data.extend_from_slice(&first);
+    account_data.extend_from_slice(&second);
+
+    let parsed = parse_lookup_table_account(&account_data).expect("parse standard LUT layout");
+    assert_eq!(
+        parsed,
+        vec![encode_pubkey(&first), encode_pubkey(&second)]
+    );
+
+    let truncated = parse_lookup_table_account(&account_data[..55])
+        .expect_err("LUT shorter than 56 bytes must be rejected");
+    assert_eq!(truncated.code(), "lookup_table_truncated");
+
+    let mut misaligned = account_data.clone();
+    misaligned.push(0);
+    let misaligned_error =
+        parse_lookup_table_account(&misaligned).expect_err("LUT with partial pubkey must be rejected");
+    assert_eq!(misaligned_error.code(), "lookup_table_misaligned");
+}
+
+#[test]
+fn decode_base64_transaction_with_lookups_rejects_missing_table_and_bad_index() {
+    let signer = key(1);
+    let token_account = key(2);
+    let instructions = [Ix {
+        program: 2,
+        accounts: vec![1, 0],
+        data: vec![9],
+    }];
+    let lookups = [LookupTable {
+        key: key(9),
+        writable_indexes: vec![0],
+        readonly_indexes: vec![1],
+    }];
+    let tx = encoded_v0_transaction(&[signer], 1, 0, 0, &instructions, &lookups);
+
+    let empty_lookups = BTreeMap::new();
+    let missing =
+        decode_base64_transaction_with_lookups(&tx, &empty_lookups).expect_err("missing table");
+    assert_eq!(missing.code(), "lookup_table_missing");
+
+    let mut short_lookups = BTreeMap::new();
+    short_lookups.insert(encode_pubkey(&key(9)), vec![encode_pubkey(&token_account)]);
+    let bad_index = decode_base64_transaction_with_lookups(&tx, &short_lookups)
+        .expect_err("out-of-bounds table index");
+    assert_eq!(bad_index.code(), "lookup_table_index_out_of_bounds");
+}
+
+#[test]
+fn v0_lookup_section_enforces_table_and_account_caps() {
+    let signer = key(1);
+    let mut too_many_tables = Vec::new();
+    for seed in 0..65u8 {
+        too_many_tables.push(LookupTable {
+            key: key(seed),
+            writable_indexes: Vec::new(),
+            readonly_indexes: Vec::new(),
+        });
+    }
+    let tx = encoded_v0_transaction(&[signer], 1, 0, 0, &[], &too_many_tables);
+    assert_decode_error(&tx, "too_many_lookup_tables");
+
+    let too_many_accounts = [
+        LookupTable {
+            key: key(9),
+            writable_indexes: vec![0; 129],
+            readonly_indexes: Vec::new(),
+        },
+        LookupTable {
+            key: key(10),
+            writable_indexes: vec![0; 128],
+            readonly_indexes: Vec::new(),
+        },
+    ];
+    let tx = encoded_v0_transaction(&[signer], 1, 0, 0, &[], &too_many_accounts);
+    assert_decode_error(&tx, "too_many_lookup_accounts");
 }

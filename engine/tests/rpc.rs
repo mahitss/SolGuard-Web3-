@@ -8,9 +8,22 @@ use std::thread;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::Value;
-use solguard_engine::{RiskReport, RiskSeverity};
+use solguard_engine::{RiskReport, RiskSeverity, encode_pubkey};
 
 const ENGINE_BIN: &str = env!("CARGO_BIN_EXE_solguard-engine");
+
+const TOKEN_PROGRAM_BYTES: [u8; 32] = [
+    0x06, 0xdd, 0xf6, 0xe1, 0xd7, 0x65, 0xa1, 0x93, 0xd9, 0xcb, 0xe1, 0x46, 0xce, 0xeb, 0x79, 0xac,
+    0x1c, 0xb4, 0x85, 0xed, 0x5f, 0x5b, 0x37, 0x91, 0x3a, 0x8c, 0xf5, 0x85, 0x7e, 0xff, 0x00, 0xa9,
+];
+
+fn key(seed: u8) -> [u8; 32] {
+    let mut bytes = [0u8; 32];
+    for (index, slot) in bytes.iter_mut().enumerate() {
+        *slot = seed.wrapping_add((index as u8).wrapping_mul(7));
+    }
+    bytes
+}
 
 /// Minimal legacy transaction: 1 signer, 1 account key (all zeros), 0 instructions.
 fn push_compact_u16(out: &mut Vec<u8>, mut value: u16) {
@@ -57,6 +70,58 @@ fn legacy_transaction_with_signer() -> String {
     STANDARD.encode(bytes)
 }
 
+fn lookup_table_account_base64(addresses: &[[u8; 32]]) -> String {
+    let mut data = vec![0u8; 56];
+    data[0..4].copy_from_slice(&1u32.to_le_bytes());
+    for address in addresses {
+        data.extend_from_slice(address);
+    }
+    STANDARD.encode(data)
+}
+
+/// Builds a v0 SetAuthority transaction with:
+/// * static key: signer (index 0)
+/// * lookup table (key(9)) writable index 0 -> token account (index 1)
+/// * lookup table (key(9)) readonly index 1 -> SPL Token program (index 2)
+///
+/// Returns `(tx_base64, lookup_table_account_data_base64)`.
+fn v0_set_authority_transaction_with_lookup() -> (String, String) {
+    let signer = key(1);
+    let token_account = key(2);
+    let attacker = key(3);
+    let table_key = key(9);
+    let mut data = vec![6u8, 0u8];
+    data.extend_from_slice(&1u32.to_le_bytes());
+    data.extend_from_slice(&attacker);
+
+    let mut bytes = Vec::new();
+    push_compact_u16(&mut bytes, 1); // signature count
+    bytes.extend_from_slice(&[0u8; 64]); // signature
+    bytes.push(0x80); // v0 message prefix
+    bytes.extend_from_slice(&[1u8, 0u8, 0u8]); // message header
+    push_compact_u16(&mut bytes, 1); // static account key count
+    bytes.extend_from_slice(&signer);
+    bytes.extend_from_slice(&[0u8; 32]); // recent blockhash
+    push_compact_u16(&mut bytes, 1); // instruction count
+    bytes.push(2); // program id index (lookup readonly)
+    push_compact_u16(&mut bytes, 2); // account index count
+    bytes.extend_from_slice(&[1, 0]); // token account (lookup writable), signer
+    push_compact_u16(
+        &mut bytes,
+        u16::try_from(data.len()).expect("instruction data length fits in u16"),
+    );
+    bytes.extend_from_slice(&data);
+    push_compact_u16(&mut bytes, 1); // address lookup table count
+    bytes.extend_from_slice(&table_key);
+    push_compact_u16(&mut bytes, 1); // writable index count
+    bytes.push(0);
+    push_compact_u16(&mut bytes, 1); // readonly index count
+    bytes.push(1);
+
+    let table_data = lookup_table_account_base64(&[token_account, TOKEN_PROGRAM_BYTES]);
+    (STANDARD.encode(bytes), table_data)
+}
+
 fn post_request(path: &str, body: &[u8]) -> Vec<u8> {
     let head = format!(
         "POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -97,7 +162,22 @@ fn http_exchange(addr: &str, request: &[u8]) -> (u16, Vec<u8>) {
     (status, body)
 }
 
-/// A mock JSON-RPC server that handles `getBalance` and `simulateTransaction`.
+#[derive(Clone)]
+enum MockLookupResponse {
+    /// getMultipleAccounts is not expected; return a JSON-RPC method error.
+    NotFound,
+    /// Return one valid base64-encoded lookup table account.
+    Valid(String),
+    /// Return one null account entry.
+    NullAccount,
+    /// Return an account entry whose data is not valid base64.
+    MalformedData,
+    /// Return a result object with no `value` field.
+    MissingValue,
+}
+
+/// A mock JSON-RPC server that handles `getBalance`, `simulateTransaction`,
+/// and optionally `getMultipleAccounts`.
 struct MockRpcServer {
     url: String,
     port: u16,
@@ -108,6 +188,26 @@ struct MockRpcServer {
 impl MockRpcServer {
     /// Spawns a mock server on a random local port.
     fn spawn(pre_lamports: u64, post_lamports: u64) -> Self {
+        Self::spawn_with_lookup_mode(pre_lamports, post_lamports, MockLookupResponse::NotFound)
+    }
+
+    fn spawn_with_lookup(
+        pre_lamports: u64,
+        post_lamports: u64,
+        lookup_data_base64: String,
+    ) -> Self {
+        Self::spawn_with_lookup_mode(
+            pre_lamports,
+            post_lamports,
+            MockLookupResponse::Valid(lookup_data_base64),
+        )
+    }
+
+    fn spawn_with_lookup_mode(
+        pre_lamports: u64,
+        post_lamports: u64,
+        lookup_mode: MockLookupResponse,
+    ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock RPC server");
         let port = listener
             .local_addr()
@@ -180,6 +280,47 @@ impl MockRpcServer {
                                         }
                                     }
                                 })
+                            } else if method == "getMultipleAccounts" {
+                                match &lookup_mode {
+                                    MockLookupResponse::Valid(data_base64) => serde_json::json!({
+                                        "jsonrpc": "2.0",
+                                        "id": request_value.get("id"),
+                                        "result": {
+                                            "context": {"slot": 1},
+                                            "value": [{
+                                                "data": [data_base64, "base64"],
+                                                "executable": false,
+                                                "lamports": 1_000_000,
+                                                "owner": "AddressLookupTab1e1111111111111111111111111",
+                                                "rentEpoch": 0,
+                                                "space": 120
+                                            }]
+                                        }
+                                    }),
+                                    MockLookupResponse::NullAccount => serde_json::json!({
+                                        "jsonrpc": "2.0",
+                                        "id": request_value.get("id"),
+                                        "result": {"context": {"slot": 1}, "value": [null]}
+                                    }),
+                                    MockLookupResponse::MalformedData => serde_json::json!({
+                                        "jsonrpc": "2.0",
+                                        "id": request_value.get("id"),
+                                        "result": {
+                                            "context": {"slot": 1},
+                                            "value": [{"data": ["!!!not-base64!!!", "base64"]}]
+                                        }
+                                    }),
+                                    MockLookupResponse::MissingValue => serde_json::json!({
+                                        "jsonrpc": "2.0",
+                                        "id": request_value.get("id"),
+                                        "result": {"context": {"slot": 1}}
+                                    }),
+                                    MockLookupResponse::NotFound => serde_json::json!({
+                                        "jsonrpc": "2.0",
+                                        "id": request_value.get("id"),
+                                        "error": {"code": -32601, "message": "Method not found"}
+                                    }),
+                                }
                             } else {
                                 serde_json::json!({
                                     "jsonrpc": "2.0",
@@ -267,7 +408,7 @@ fn simulate_rpc_populates_balances_and_triggers_full_sol_drain() {
     let _mock = MockRpcServer::spawn(1_000_000, 50_000);
     let rpc_url = _mock.url().to_owned();
 
-    let (_child, addr) = spawn_engine_with_rpc(&rpc_url);
+    let (mut child, addr) = spawn_engine_with_rpc(&rpc_url);
 
     let request_body = serde_json::json!({
         "tx_base64": legacy_transaction_with_signer(),
@@ -276,6 +417,9 @@ fn simulate_rpc_populates_balances_and_triggers_full_sol_drain() {
     });
     let payload = serde_json::to_vec(&request_body).expect("serialize request");
     let (status, body) = http_exchange(&addr, &post_request("/decode-evaluate", &payload));
+
+    let _ = child.kill();
+    let _ = child.wait();
 
     assert_eq!(
         status,
@@ -316,7 +460,7 @@ fn simulate_rpc_without_url_returns_503_rpc_not_configured() {
     // Ensure SOLANA_RPC_URL is not set in the environment.
     unsafe { std::env::remove_var("SOLANA_RPC_URL") };
 
-    let (_child, addr) = {
+    let (mut child, addr) = {
         let mut child = Command::new(ENGINE_BIN)
             .args(["--serve", "127.0.0.1:0"])
             .env_remove("SOLANA_RPC_URL")
@@ -350,6 +494,9 @@ fn simulate_rpc_without_url_returns_503_rpc_not_configured() {
     });
     let payload = serde_json::to_vec(&request_body).expect("serialize request");
     let (status, body) = http_exchange(&addr, &post_request("/decode-evaluate", &payload));
+
+    let _ = child.kill();
+    let _ = child.wait();
 
     assert_eq!(
         status,
@@ -402,7 +549,7 @@ fn malformed_rpc_response_returns_502_without_leaking_url() {
         }
     });
 
-    let (_child, addr) = spawn_engine_with_rpc(&rpc_url);
+    let (mut child, addr) = spawn_engine_with_rpc(&rpc_url);
 
     let request_body = serde_json::json!({
         "tx_base64": legacy_empty_transaction_base64(),
@@ -411,6 +558,9 @@ fn malformed_rpc_response_returns_502_without_leaking_url() {
     });
     let payload = serde_json::to_vec(&request_body).expect("serialize request");
     let (status, body) = http_exchange(&addr, &post_request("/decode-evaluate", &payload));
+
+    let _ = child.kill();
+    let _ = child.wait();
 
     assert_eq!(
         status,
@@ -438,7 +588,7 @@ fn simulate_rpc_false_ignores_rpc_url() {
     let _mock = MockRpcServer::spawn(1_000_000, 50_000);
     let rpc_url = _mock.url().to_owned();
 
-    let (_child, addr) = spawn_engine_with_rpc(&rpc_url);
+    let (mut child, addr) = spawn_engine_with_rpc(&rpc_url);
 
     // simulate_rpc defaults to false when omitted.
     let request_body = serde_json::json!({
@@ -447,8 +597,8 @@ fn simulate_rpc_false_ignores_rpc_url() {
     });
     let payload = serde_json::to_vec(&request_body).expect("serialize request");
     let (status, body) = http_exchange(&addr, &post_request("/decode-evaluate", &payload));
-
     assert_eq!(status, 200);
+
     let report: RiskReport = serde_json::from_slice(&body).expect("response must be a RiskReport");
     assert_eq!(report.score, 0);
     assert_eq!(report.severity, RiskSeverity::Safe);
@@ -468,6 +618,119 @@ fn simulate_rpc_false_ignores_rpc_url() {
     });
     let payload = serde_json::to_vec(&request_body).expect("serialize request");
     let (status, _body) = http_exchange(&addr, &post_request("/decode-evaluate", &payload));
+
+    let _ = child.kill();
+    let _ = child.wait();
+
     assert_eq!(status, 200);
     assert!(_mock.requests().is_empty());
+}
+
+#[test]
+fn simulate_rpc_resolves_v0_lookup_tables_and_evaluates_set_authority() {
+    let (tx_base64, table_data_base64) = v0_set_authority_transaction_with_lookup();
+    let mock = MockRpcServer::spawn_with_lookup(1_000_000, 1_000_000, table_data_base64);
+    let rpc_url = mock.url().to_owned();
+    let (mut child, addr) = spawn_engine_with_rpc(&rpc_url);
+
+    let request_body = serde_json::json!({
+        "tx_base64": tx_base64,
+        "allowlist": [],
+        "simulate_rpc": true
+    });
+    let payload = serde_json::to_vec(&request_body).expect("serialize request");
+    let (status, body) = http_exchange(&addr, &post_request("/decode-evaluate", &payload));
+
+    let _ = child.kill();
+    let _ = child.wait();
+
+    assert_eq!(
+        status,
+        200,
+        "v0 lookup resolution must return 200, got {status}: {}",
+        String::from_utf8_lossy(&body)
+    );
+
+    let report: RiskReport = serde_json::from_slice(&body).expect("response must be a RiskReport");
+    assert_eq!(report.score, 80);
+    assert_eq!(report.severity, RiskSeverity::CriticalBlock);
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|finding| finding.rule_id == "SET_AUTHORITY_UNAUTHORIZED"),
+        "expected SET_AUTHORITY_UNAUTHORIZED finding, got {:?}",
+        report.findings
+    );
+
+    let requests = mock.requests();
+    let expected_table_key = encode_pubkey(&key(9));
+    let multiple = requests
+        .iter()
+        .find(|request| request.contains("\"method\":\"getMultipleAccounts\""))
+        .expect("mock should receive getMultipleAccounts");
+    assert!(
+        multiple.contains("\"encoding\":\"base64\""),
+        "getMultipleAccounts must request base64 encoding: {multiple}"
+    );
+    assert!(
+        multiple.contains(&expected_table_key),
+        "getMultipleAccounts must include lookup table key {expected_table_key}: {multiple}"
+    );
+    assert!(
+        requests
+            .iter()
+            .any(|request| request.contains("\"method\":\"getBalance\"")),
+        "mock should receive getBalance after lookup resolution: {requests:?}"
+    );
+    assert!(
+        requests
+            .iter()
+            .any(|request| request.contains("\"method\":\"simulateTransaction\"")),
+        "mock should receive simulateTransaction after lookup resolution: {requests:?}"
+    );
+}
+
+#[test]
+fn simulate_rpc_lookup_table_missing_or_malformed_data_returns_502() {
+    let (tx_base64, _) = v0_set_authority_transaction_with_lookup();
+
+    for mode in [
+        MockLookupResponse::NullAccount,
+        MockLookupResponse::MalformedData,
+        MockLookupResponse::MissingValue,
+    ] {
+        let mock = MockRpcServer::spawn_with_lookup_mode(1_000_000, 1_000_000, mode);
+        let rpc_url = mock.url().to_owned();
+        let (mut child, addr) = spawn_engine_with_rpc(&rpc_url);
+
+        let request_body = serde_json::json!({
+            "tx_base64": tx_base64,
+            "allowlist": [],
+            "simulate_rpc": true
+        });
+        let payload = serde_json::to_vec(&request_body).expect("serialize request");
+        let (status, body) = http_exchange(&addr, &post_request("/decode-evaluate", &payload));
+
+        let _ = child.kill();
+        let _ = child.wait();
+
+        let text = String::from_utf8_lossy(&body);
+        assert_eq!(
+            status, 502,
+            "missing/malformed/null lookup account data must return 502, got {status}: {text}"
+        );
+        assert!(
+            text.contains("\"code\":\"rpc_invalid_account_data\""),
+            "response must contain rpc_invalid_account_data code: {text}"
+        );
+        assert!(
+            !text.contains("127.0.0.1"),
+            "response must not leak RPC URL host: {text}"
+        );
+        assert!(
+            !text.contains("not-base64"),
+            "response must not leak RPC account data: {text}"
+        );
+    }
 }

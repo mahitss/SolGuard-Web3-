@@ -25,7 +25,8 @@ This ledger records milestone decisions, status, and verification evidence under
 | SG-M007.1 | Merge SG-M006.2 + Optional Solana RPC Simulation Adapter | Complete (merged into local `main` and pushed at `8ee39c8`) |
 | SG-M007.2 | Merge SG-M007.1 + Optional simulate_rpc Flag in SDK & Web Console | Complete (merged into local `main` at `ee5c708`) |
 | SG-M008.1 | Merge SG-M007.2 + Token-2022 / Deep Threat Rules & RPC Inner-CPI Extraction | Complete (fast-forward merged into local `main` at `0105577`) |
-| SG-M008.2 | Merge SG-M008.1 + Additive RiskReport Telemetry & Balance Diff / CPI Inspector UI | Complete (committed on `feat/sg-m008-2-inspector-ui`, not merged, not pushed) |
+| SG-M008.2 | Merge SG-M008.1 + Additive RiskReport Telemetry & Balance Diff / CPI Inspector UI | Complete (fast-forward merged into local `main` at `4be27e2`) |
+| SG-M009.1 | Merge SG-M008.2 + v0 Address Lookup Table Resolution via RPC (`getMultipleAccounts`) | Complete (committed on `feat/sg-m009-1-lut-resolution`, not merged, not pushed) |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 
@@ -824,7 +825,7 @@ This ledger records milestone decisions, status, and verification evidence under
 
 ## SG-M008.1 — Merge SG-M007.2 + Token-2022 / Deep Threat Rules & RPC Inner-CPI Extraction
 
-**Status:** Complete (committed on `feat/sg-m008-1-deep-threat-engine`, not merged, not pushed)
+**Status:** Complete (fast-forward merged into local `main` at `0105577`)
 
 **Date:** 2026-12-29
 
@@ -887,11 +888,11 @@ Total score remains capped at 100 via `saturating_add` + `.min(100)`; every rule
 
 ## SG-M008.2 — Merge SG-M008.1 + Additive RiskReport Telemetry & Balance Diff / CPI Inspector UI
 
-**Status:** Complete (committed on `feat/sg-m008-2-inspector-ui`, not merged, not pushed)
+**Status:** Complete (fast-forward merged into local `main` at `4be27e2`, not pushed)
 
 **Date:** 2026-12-30
 
-**Branch:** `feat/sg-m008-2-inspector-ui` created from `main` after fast-forward merging `feat/sg-m008-1-deep-threat-engine` (`main` at `0105577`).
+**Branch:** `feat/sg-m008-2-inspector-ui` created from `main` after fast-forward merging `feat/sg-m008-1-deep-threat-engine` (`main` at `0105577`); fast-forward merged into local `main` at `4be27e2`.
 
 **Scope:** `engine/src/types.rs`, `engine/src/rules.rs`, `engine/src/lib.rs`, `engine/tests/risk_engine.rs`, `engine/tests/json_api.rs`, `sdk/src/types.ts`, `sdk/src/client.ts`, `sdk/src/index.ts`, `sdk/test/client.test.mjs`, `web/components/RiskReportPanel.tsx`, and `docs/ENGINEERING_LEDGER.md`. No files under `gateway/` were modified. No new external Rust crates or npm packages were added.
 
@@ -947,7 +948,58 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 - **Address Lookup Table contents:** Versioned v0 messages parse structurally, but LUT account data is not loaded; instruction references to lookup-table accounts return `unresolved_lookup_account`.
 - Gateway rate limiting remains in-memory per instance; no distributed rate limiting, metrics, tracing, or alerting.
 - Dodo Payments test-mode integration and hosted URL verification remain outstanding.
-- Branch committed locally only (`feat/sg-m008-2-inspector-ui`); not merged to `main` and not pushed to `origin`.
+- Branch merged into local `main` at `4be27e2` only; not pushed to `origin`.
+
+## SG-M009.1 — Merge SG-M008.2 + v0 Address Lookup Table Resolution via RPC (`getMultipleAccounts`)
+
+**Status:** Complete (committed on `feat/sg-m009-1-lut-resolution`, not merged, not pushed)
+
+**Date:** 2026-12-30
+
+**Branch:** `feat/sg-m009-1-lut-resolution` created from local `main` at `4be27e2` after fast-forward merging SG-M008.2.
+
+**Scope:** `engine/src/decoder.rs`, `engine/src/rpc.rs`, `engine/src/main.rs`, `engine/src/lib.rs`, `engine/tests/decoder.rs`, `engine/tests/rpc.rs`, and `docs/ENGINEERING_LEDGER.md`. `gateway/`, `sdk/`, and `web/` were not modified. No new external Rust crates were added.
+
+**Delivered — Address Lookup Table Parser & Offline Resolver (`engine/src/decoder.rs`):**
+
+- Added bounds-checked `parse_lookup_table_account(data: &[u8]) -> Result<Vec<String>, DecodeError>` for standard Solana Address Lookup Table account data:
+  - Skips the standard 56-byte header: `0..4` account type, `4..12` deactivation slot, `12..20` last extended slot, `20` last extended slot start index, `21..22` authority option tag, `22..54` authority pubkey, `54..56` padding.
+  - Parses trailing contiguous 32-byte pubkeys and base58-encodes them in table order.
+  - Rejects data shorter than 56 bytes with `lookup_table_truncated`, trailing bytes not divisible by 32 with `lookup_table_misaligned`, and more than 256 addresses per table with `lookup_table_too_large`.
+- Added `decode_base64_transaction_with_lookups(tx_base64, &BTreeMap<String, Vec<String>>)` so offline callers/tests can supply resolved table addresses (table pubkey -> ordered address pubkeys). Writable lookup accounts across all declared tables are appended first (in table order), followed by readonly lookup accounts (in table order), matching Solana v0 account ordering. Missing tables return `lookup_table_missing`, out-of-range table indexes return `lookup_table_index_out_of_bounds`, and malformed base58 addresses return `invalid_lookup_account`.
+- Added `extract_lookup_table_keys(tx_base64)` returning distinct declared table pubkeys in first-seen order for RPC lookup.
+- Kept `decode_base64_transaction` and `decode_transaction_bytes` offline behavior unchanged: v0 instructions that reference unloaded lookup accounts still return `unresolved_lookup_account`.
+- Hard caps on adversarial v0 payloads: `MAX_LOOKUP_TABLES = 64`, `MAX_LOOKUP_ACCOUNTS = 256` total declared lookup accounts, `MAX_LOOKUP_TABLE_ADDRESSES = 256` per table. Exceeding table/account caps returns `too_many_lookup_tables` / `too_many_lookup_accounts`.
+
+**Delivered — RPC `getMultipleAccounts` & HTTP Wiring (`engine/src/rpc.rs`, `engine/src/main.rs`):**
+
+- Added `SolanaRpcClient::get_multiple_accounts(table_keys)` calling JSON-RPC `getMultipleAccounts` with `params: [[keys...], { "encoding": "base64" }]` through the existing `post_json` transport (5-second timeout, 1 MiB response cap, URL redaction).
+- Requires one non-null account entry per requested table, `data` as `[base64, "base64"]`, valid base64 account bytes, and valid lookup table layout. Missing/null/malformed account data, wrong entry counts, or non-base64 encoding return `RpcError::InvalidAccountData` — HTTP `502` with code `rpc_invalid_account_data` and no RPC URL/host/account data in the message.
+- `POST /decode-evaluate` behavior:
+  - `simulate_rpc: false` (default): offline decode only; never performs RPC calls and still returns `unresolved_lookup_account` for unloaded tables.
+  - `simulate_rpc: true` with a non-v0/unresolved-free transaction: existing `getBalance` + `simulateTransaction` flow unchanged.
+  - `simulate_rpc: true` when offline decode returns `unresolved_lookup_account`: extracts declared table keys, requires `SOLANA_RPC_URL` (`503 rpc_not_configured` if unset, `400 rpc_invalid_url` if invalid), fetches via `getMultipleAccounts`, re-decodes with resolved tables, then runs existing `getBalance` + `simulateTransaction` enrichment. Non-unresolved decode errors still return before RPC work. RPC failures return structured `502`/`504` errors without leaking the URL.
+
+**Verification evidence:**
+
+| Check | Working directory | Command | Result |
+| --- | --- | --- | --- |
+| Engine tests | `engine/` | `cargo test --locked --all-targets` | Pass — 112 tests (lib 16, decoder 34, json_api 16, risk_engine 40, rpc 6, main 0), 0 failed, exit 0 |
+| Engine check | `engine/` | `cargo check --locked --all-targets` | Pass — exit 0 |
+| Forbidden construct scan | repository root | PowerShell `Select-String` over `engine/src/*.rs` for `unsafe`, `.unwrap(`, `.expect(`, `panic!`, `unreachable!`, `todo!`, `unimplemented!` | Pass — no matches |
+
+**Tests added:**
+
+- `engine/tests/decoder.rs`: offline `decode_base64_transaction_with_lookups` resolving SPL SetAuthority through lookup program/source indices; writable-before-readonly ordering across two tables; valid/truncated/misaligned LUT account parsing; missing table and out-of-bounds table index errors; table/account cap enforcement.
+- `engine/tests/rpc.rs`: end-to-end mock RPC (`getMultipleAccounts` -> `getBalance` -> `simulateTransaction`) on a v0 SetAuthority transaction whose program and source account live in a lookup table; `502 rpc_invalid_account_data` for null, malformed-base64, and missing-value account data without URL leakage.
+
+**Known limitations / remaining (for next phase):**
+
+- No live Devnet/Mainnet RPC smoke test has been executed; all RPC tests use local mock servers.
+- Lookup table header fields (account type, deactivation slot, authority) are length-checked and skipped, not semantically validated; deactivated lookup tables are not rejected separately.
+- `getMultipleAccounts` is only used for v0 lookup resolution when `simulate_rpc: true`; offline mode intentionally remains `unresolved_lookup_account`.
+- Existing gateway in-memory rate limiting, distributed observability, UI automation, and Dodo Payments verification items remain outstanding.
+- Branch committed locally only (`feat/sg-m009-1-lut-resolution`); not merged to `main` and not pushed to `origin`.
 
 ## Update protocol
 

@@ -11,11 +11,16 @@
 //! Rust standard library plus the existing `serde_json` dependency — no new
 //! crates.
 
+use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::time::Duration;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use serde_json::Value;
+
+use crate::decoder::{MAX_LOOKUP_TABLES, parse_lookup_table_account};
 
 /// Maximum RPC response body size (1 MiB).
 pub const MAX_RPC_RESPONSE_BYTES: usize = 1024 * 1024;
@@ -49,6 +54,8 @@ pub enum RpcError {
     ResponseTooLarge,
     /// RPC response was not valid JSON-RPC or was missing expected fields.
     InvalidResponse,
+    /// RPC returned missing, null, or malformed lookup table account data.
+    InvalidAccountData,
 }
 
 impl RpcError {
@@ -62,6 +69,7 @@ impl RpcError {
             Self::Timeout => "rpc_timeout",
             Self::ResponseTooLarge => "rpc_response_too_large",
             Self::InvalidResponse => "rpc_invalid_response",
+            Self::InvalidAccountData => "rpc_invalid_account_data",
         }
     }
 
@@ -75,6 +83,7 @@ impl RpcError {
             Self::Timeout => 504,
             Self::ResponseTooLarge => 502,
             Self::InvalidResponse => 502,
+            Self::InvalidAccountData => 502,
         }
     }
 
@@ -93,6 +102,9 @@ impl RpcError {
             Self::Timeout => "RPC request timed out.".to_owned(),
             Self::ResponseTooLarge => "RPC response exceeded the 1 MiB limit.".to_owned(),
             Self::InvalidResponse => "RPC returned an invalid response.".to_owned(),
+            Self::InvalidAccountData => {
+                "RPC returned missing or malformed lookup table account data.".to_owned()
+            }
         }
     }
 }
@@ -180,6 +192,63 @@ impl SolanaRpcClient {
             post_sol_lamports: post,
             cpi_calls,
         })
+    }
+
+    /// Fetches and parses Address Lookup Table accounts via the
+    /// `getMultipleAccounts` JSON-RPC method with `encoding: "base64"`.
+    ///
+    /// Reuses the existing 5-second timeout, 1 MiB response cap, and secret-safe
+    /// URL handling. Missing, null, or malformed account data maps to
+    /// [`RpcError::InvalidAccountData`] (HTTP 502). Never logs or returns the
+    /// RPC URL.
+    pub fn get_multiple_accounts(
+        &self,
+        table_keys: &[String],
+    ) -> Result<BTreeMap<String, Vec<String>>, RpcError> {
+        if table_keys.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        if table_keys.len() > MAX_LOOKUP_TABLES {
+            return Err(RpcError::InvalidAccountData);
+        }
+
+        let params = serde_json::json!([table_keys, {"encoding": "base64"}]);
+        let body = serde_json::to_string(&jsonrpc_request(1, "getMultipleAccounts", &[params]))
+            .map_err(|_| RpcError::InvalidResponse)?;
+        let response = self.post_json(&body)?;
+        let result = extract_result(&response)?;
+        let accounts = result
+            .get("value")
+            .and_then(Value::as_array)
+            .ok_or(RpcError::InvalidAccountData)?;
+        if accounts.len() != table_keys.len() {
+            return Err(RpcError::InvalidAccountData);
+        }
+
+        let mut resolved = BTreeMap::new();
+        for (table_key, account) in table_keys.iter().zip(accounts.iter()) {
+            let data = account.get("data").ok_or(RpcError::InvalidAccountData)?;
+            let data_parts = data.as_array().ok_or(RpcError::InvalidAccountData)?;
+            let [encoded_value, encoding_value] = data_parts.as_slice() else {
+                return Err(RpcError::InvalidAccountData);
+            };
+            let encoded = encoded_value
+                .as_str()
+                .ok_or(RpcError::InvalidAccountData)?;
+            let encoding = encoding_value
+                .as_str()
+                .ok_or(RpcError::InvalidAccountData)?;
+            if encoding != "base64" {
+                return Err(RpcError::InvalidAccountData);
+            }
+            let account_bytes = STANDARD
+                .decode(encoded)
+                .map_err(|_| RpcError::InvalidAccountData)?;
+            let addresses = parse_lookup_table_account(&account_bytes)
+                .map_err(|_| RpcError::InvalidAccountData)?;
+            resolved.insert(table_key.clone(), addresses);
+        }
+        Ok(resolved)
     }
 
     /// Calls the `getBalance` JSON-RPC method for a pubkey.
@@ -423,6 +492,11 @@ mod tests {
         assert_eq!(RpcError::ResponseTooLarge.status(), 502);
         assert_eq!(RpcError::InvalidResponse.code(), "rpc_invalid_response");
         assert_eq!(RpcError::InvalidResponse.status(), 502);
+        assert_eq!(
+            RpcError::InvalidAccountData.code(),
+            "rpc_invalid_account_data"
+        );
+        assert_eq!(RpcError::InvalidAccountData.status(), 502);
     }
 
     #[test]
@@ -435,6 +509,7 @@ mod tests {
             RpcError::Timeout,
             RpcError::ResponseTooLarge,
             RpcError::InvalidResponse,
+            RpcError::InvalidAccountData,
         ] {
             let msg = error.message();
             assert!(!msg.contains(URL), "message leaked RPC URL: {msg}");

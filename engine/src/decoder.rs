@@ -15,6 +15,7 @@
 //! populated only when the instruction and all referenced account indices are
 //! static and in bounds.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use base64::Engine as _;
@@ -26,6 +27,14 @@ use crate::types::{AuthorityType, ClosedAccount, InstructionSummary, SimulationS
 pub const MAX_TRANSACTION_BYTES: usize = 1024 * 1024;
 /// Maximum base64 input length accepted before decoding.
 pub const MAX_BASE64_INPUT_LEN: usize = ((MAX_TRANSACTION_BYTES + 2) / 3) * 4;
+/// Maximum number of Address Lookup Tables a v0 message may declare.
+pub const MAX_LOOKUP_TABLES: usize = 64;
+/// Maximum total lookup accounts (writable plus readonly) a v0 message may resolve.
+pub const MAX_LOOKUP_ACCOUNTS: usize = 256;
+/// Maximum number of addresses accepted from one lookup table account.
+pub const MAX_LOOKUP_TABLE_ADDRESSES: usize = 256;
+/// Standard Solana Address Lookup Table account header length in bytes.
+pub const LOOKUP_TABLE_HEADER_BYTES: usize = 56;
 
 /// Legacy SPL Token program ID.
 pub const TOKEN_PROGRAM_ID: &str = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
@@ -125,19 +134,7 @@ pub fn encode_pubkey(bytes: &[u8; PUBKEY_BYTES]) -> String {
     encoded
 }
 
-/// Decodes a base64-encoded legacy or versioned v0 transaction into a
-/// [`SimulationSnapshot`].
-///
-/// The base64 input length is capped before decoding, and the decoded bytes
-/// are capped again before parsing.
-///
-/// # Errors
-///
-/// Returns a structured [`DecodeError`] for oversized input, invalid base64,
-/// unsupported versioned messages, truncated data, invalid headers, compact-u16
-/// overflow, out-of-bounds indices, unresolved lookup-table account references,
-/// malformed instruction data, or trailing bytes.
-pub fn decode_base64_transaction(tx_base64: &str) -> Result<SimulationSnapshot, DecodeError> {
+fn decode_base64_to_bytes(tx_base64: &str) -> Result<Vec<u8>, DecodeError> {
     if tx_base64.len() > MAX_BASE64_INPUT_LEN {
         return Err(DecodeError::new(
             "input_too_large",
@@ -162,7 +159,133 @@ pub fn decode_base64_transaction(tx_base64: &str) -> Result<SimulationSnapshot, 
         ));
     }
 
+    Ok(bytes)
+}
+
+/// Decodes a base64-encoded legacy or versioned v0 transaction into a
+/// [`SimulationSnapshot`].
+///
+/// The base64 input length is capped before decoding, and the decoded bytes
+/// are capped again before parsing. Address Lookup Table account contents are
+/// never loaded here, so a v0 instruction that references a lookup account
+/// returns `unresolved_lookup_account`.
+///
+/// # Errors
+///
+/// Returns a structured [`DecodeError`] for oversized input, invalid base64,
+/// unsupported versioned messages, truncated data, invalid headers, compact-u16
+/// overflow, out-of-bounds indices, unresolved lookup-table account references,
+/// malformed instruction data, or trailing bytes.
+pub fn decode_base64_transaction(tx_base64: &str) -> Result<SimulationSnapshot, DecodeError> {
+    let bytes = decode_base64_to_bytes(tx_base64)?;
     decode_transaction_bytes(&bytes)
+}
+
+/// Decodes a base64-encoded transaction with caller-supplied resolved Address
+/// Lookup Table addresses.
+///
+/// `lookup_accounts` maps each lookup table account pubkey (base58) to its
+/// ordered list of address pubkeys (base58) as parsed from the on-chain
+/// account data. Writable lookup accounts across tables are appended in table
+/// declaration order, followed by readonly lookup accounts in table
+/// declaration order, matching Solana v0 message account ordering.
+///
+/// # Errors
+///
+/// Returns a structured [`DecodeError`] for any transaction decoding failure,
+/// a missing lookup table, a lookup index beyond the table's address list, or
+/// an invalid base58 address.
+pub fn decode_base64_transaction_with_lookups(
+    tx_base64: &str,
+    lookup_accounts: &BTreeMap<String, Vec<String>>,
+) -> Result<SimulationSnapshot, DecodeError> {
+    let bytes = decode_base64_to_bytes(tx_base64)?;
+    decode_transaction_bytes_with_lookups(&bytes, Some(lookup_accounts))
+}
+
+/// Extracts the distinct Address Lookup Table account pubkeys declared by a v0
+/// transaction, in first-seen order.
+///
+/// Returns an empty vector for legacy transactions or v0 transactions with no
+/// lookup table section. Does not resolve any lookup accounts.
+///
+/// # Errors
+///
+/// Returns a structured [`DecodeError`] when the transaction cannot be parsed.
+pub fn extract_lookup_table_keys(tx_base64: &str) -> Result<Vec<String>, DecodeError> {
+    let bytes = decode_base64_to_bytes(tx_base64)?;
+    let parsed = parse_transaction(&bytes)?;
+    let mut keys: Vec<String> = Vec::new();
+    for table in &parsed.lookup_tables {
+        let key = encode_pubkey(&table.key);
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    Ok(keys)
+}
+
+/// Parses standard Solana Address Lookup Table account data into ordered
+/// base58-encoded address pubkeys.
+///
+/// The standard layout is a 56-byte header (4-byte account type, 8-byte
+/// deactivation slot, 8-byte last extended slot, 1-byte last extended slot
+/// start index, 1-byte authority option tag, 32-byte authority, 2-byte
+/// padding) followed by contiguous 32-byte pubkeys. The header contents are
+/// skipped; the trailing region must be exactly divisible by 32 bytes.
+///
+/// # Errors
+///
+/// Returns `lookup_table_truncated` when the data is shorter than 56 bytes,
+/// `lookup_table_misaligned` when the bytes after the header are not a
+/// multiple of 32, and `lookup_table_too_large` when more than
+/// [`MAX_LOOKUP_TABLE_ADDRESSES`] addresses are present.
+pub fn parse_lookup_table_account(data: &[u8]) -> Result<Vec<String>, DecodeError> {
+    if data.len() < LOOKUP_TABLE_HEADER_BYTES {
+        return Err(DecodeError::new(
+            "lookup_table_truncated",
+            format!(
+                "Address Lookup Table account data is {} byte(s); the {LOOKUP_TABLE_HEADER_BYTES}-byte header is required.",
+                data.len()
+            ),
+        ));
+    }
+    let Some(address_bytes) = data.get(LOOKUP_TABLE_HEADER_BYTES..) else {
+        return Err(DecodeError::new(
+            "lookup_table_truncated",
+            "Address Lookup Table account data is missing the address region.",
+        ));
+    };
+    let remainder = address_bytes.len() % PUBKEY_BYTES;
+    if remainder != 0 {
+        return Err(DecodeError::new(
+            "lookup_table_misaligned",
+            format!(
+                "Address Lookup Table account data has {remainder} trailing byte(s) after the {LOOKUP_TABLE_HEADER_BYTES}-byte header; address bytes must be a multiple of {PUBKEY_BYTES}."
+            ),
+        ));
+    }
+    let address_count = address_bytes.len() / PUBKEY_BYTES;
+    if address_count > MAX_LOOKUP_TABLE_ADDRESSES {
+        return Err(DecodeError::new(
+            "lookup_table_too_large",
+            format!(
+                "Address Lookup Table account contains {address_count} address(es); the maximum is {MAX_LOOKUP_TABLE_ADDRESSES}."
+            ),
+        ));
+    }
+
+    let mut addresses = Vec::with_capacity(address_count);
+    for chunk in address_bytes.chunks_exact(PUBKEY_BYTES) {
+        let key: [u8; PUBKEY_BYTES] = chunk.try_into().map_err(|_| {
+            DecodeError::new(
+                "lookup_table_misaligned",
+                "Address Lookup Table account contains a malformed 32-byte address entry.",
+            )
+        })?;
+        addresses.push(encode_pubkey(&key));
+    }
+    Ok(addresses)
 }
 
 /// Decodes raw legacy or versioned v0 transaction wire bytes into a
@@ -175,6 +298,118 @@ pub fn decode_base64_transaction(tx_base64: &str) -> Result<SimulationSnapshot, 
 /// an account beyond the static account keys return `unresolved_lookup_account`
 /// because Address Lookup Table account data is not loaded.
 pub fn decode_transaction_bytes(bytes: &[u8]) -> Result<SimulationSnapshot, DecodeError> {
+    decode_transaction_bytes_with_lookups(bytes, None)
+}
+
+fn decode_transaction_bytes_with_lookups(
+    bytes: &[u8],
+    lookup_accounts: Option<&BTreeMap<String, Vec<String>>>,
+) -> Result<SimulationSnapshot, DecodeError> {
+    let parsed = parse_transaction(bytes)?;
+    let ParsedTransaction {
+        is_versioned,
+        account_keys: static_account_keys,
+        compiled_instructions,
+        lookup_tables,
+        declared_lookup_accounts,
+    } = parsed;
+    let static_account_count = static_account_keys.len();
+    let lookups_resolved = lookup_accounts.is_some();
+    let account_keys = if let Some(lookup_accounts) = lookup_accounts {
+        resolve_lookup_account_keys(&static_account_keys, &lookup_tables, lookup_accounts)?
+    } else {
+        static_account_keys
+    };
+
+    let signer_key = account_keys.first().ok_or_else(|| {
+        DecodeError::new("invalid_header", "Message must contain a signer account key.")
+    })?;
+
+    let mut instructions = Vec::with_capacity(compiled_instructions.len());
+    let mut closed_token_accounts = Vec::new();
+    for instruction in &compiled_instructions {
+        let program_index = usize::from(instruction.program_id_index);
+        let program_key = match account_keys.get(program_index) {
+            Some(key) => key,
+            None if is_versioned && !lookups_resolved => {
+                return Err(unresolved_lookup_account_error(
+                    "program",
+                    program_index,
+                    static_account_count,
+                    declared_lookup_accounts,
+                ));
+            }
+            None => {
+                return Err(DecodeError::new(
+                    "invalid_program_index",
+                    format!(
+                        "Instruction program index {program_index} is out of bounds for {} account keys.",
+                        account_keys.len()
+                    ),
+                ));
+            }
+        };
+
+        for &index in instruction.account_indices {
+            let account_index = usize::from(index);
+            if account_index < account_keys.len() {
+                continue;
+            }
+            if is_versioned && !lookups_resolved {
+                return Err(unresolved_lookup_account_error(
+                    "account",
+                    account_index,
+                    static_account_count,
+                    declared_lookup_accounts,
+                ));
+            }
+            return Err(DecodeError::new(
+                "invalid_account_index",
+                format!(
+                    "Instruction account index {index} is out of bounds for {} account keys.",
+                    account_keys.len()
+                ),
+            ));
+        }
+
+        let decoded = decode_instruction(
+            program_key,
+            instruction.account_indices,
+            instruction.data,
+            &account_keys,
+        )?;
+        instructions.push(decoded.summary);
+        if let Some(closed_account) = decoded.closed_account {
+            closed_token_accounts.push(closed_account);
+        }
+    }
+
+    Ok(SimulationSnapshot {
+        signer_pubkey: encode_pubkey(signer_key),
+        pre_sol_lamports: 0,
+        post_sol_lamports: 0,
+        has_incoming_asset_swap: false,
+        instructions,
+        cpi_calls: Vec::new(),
+        closed_token_accounts,
+    })
+}
+
+struct LookupTableSection {
+    key: [u8; PUBKEY_BYTES],
+    writable_indexes: Vec<u8>,
+    readonly_indexes: Vec<u8>,
+}
+
+struct ParsedTransaction<'a> {
+    is_versioned: bool,
+    account_keys: Vec<[u8; PUBKEY_BYTES]>,
+    compiled_instructions: Vec<CompiledInstruction<'a>>,
+    lookup_tables: Vec<LookupTableSection>,
+    declared_lookup_accounts: usize,
+}
+
+fn parse_transaction(bytes: &[u8]) -> Result<ParsedTransaction<'_>, DecodeError> {
     if bytes.len() > MAX_TRANSACTION_BYTES {
         return Err(DecodeError::new(
             "input_too_large",
@@ -277,10 +512,10 @@ pub fn decode_transaction_bytes(bytes: &[u8]) -> Result<SimulationSnapshot, Deco
     cursor.read_slice(BLOCKHASH_BYTES, "recent blockhash")?;
 
     let compiled_instructions = read_compiled_instructions(&mut cursor)?;
-    let lookup_account_count = if is_versioned {
+    let (lookup_tables, declared_lookup_accounts) = if is_versioned {
         read_address_table_lookups(&mut cursor)?
     } else {
-        0
+        (Vec::new(), 0)
     };
 
     if cursor.remaining() != 0 {
@@ -293,78 +528,124 @@ pub fn decode_transaction_bytes(bytes: &[u8]) -> Result<SimulationSnapshot, Deco
         ));
     }
 
-    let signer_key = account_keys.first().ok_or_else(|| {
-        DecodeError::new("invalid_header", "Message must contain a signer account key.")
-    })?;
+    Ok(ParsedTransaction {
+        is_versioned,
+        account_keys,
+        compiled_instructions,
+        lookup_tables,
+        declared_lookup_accounts,
+    })
+}
 
-    let mut instructions = Vec::with_capacity(compiled_instructions.len());
-    let mut closed_token_accounts = Vec::new();
-    for instruction in &compiled_instructions {
-        let program_index = usize::from(instruction.program_id_index);
-        let program_key = match account_keys.get(program_index) {
-            Some(key) => key,
-            None if is_versioned => {
-                return Err(unresolved_lookup_account_error(
-                    "program",
-                    program_index,
-                    account_keys.len(),
-                    lookup_account_count,
-                ));
-            }
-            None => {
-                return Err(DecodeError::new(
-                    "invalid_program_index",
-                    format!(
-                        "Instruction program index {program_index} is out of bounds for {} account keys.",
-                        account_keys.len()
-                    ),
-                ));
-            }
-        };
+fn resolve_lookup_account_keys(
+    static_keys: &[[u8; PUBKEY_BYTES]],
+    lookup_tables: &[LookupTableSection],
+    lookup_accounts: &BTreeMap<String, Vec<String>>,
+) -> Result<Vec<[u8; PUBKEY_BYTES]>, DecodeError> {
+    let mut keys = Vec::with_capacity(static_keys.len().saturating_add(MAX_LOOKUP_ACCOUNTS));
+    keys.extend_from_slice(static_keys);
 
-        for &index in instruction.account_indices {
-            let account_index = usize::from(index);
-            if account_index < account_keys.len() {
-                continue;
-            }
-            if is_versioned {
-                return Err(unresolved_lookup_account_error(
-                    "account",
-                    account_index,
-                    account_keys.len(),
-                    lookup_account_count,
-                ));
-            }
-            return Err(DecodeError::new(
-                "invalid_account_index",
+    for table in lookup_tables {
+        append_lookup_indexes(&mut keys, table, &table.writable_indexes, lookup_accounts)?;
+    }
+    for table in lookup_tables {
+        append_lookup_indexes(&mut keys, table, &table.readonly_indexes, lookup_accounts)?;
+    }
+
+    Ok(keys)
+}
+
+fn append_lookup_indexes(
+    keys: &mut Vec<[u8; PUBKEY_BYTES]>,
+    table: &LookupTableSection,
+    indexes: &[u8],
+    lookup_accounts: &BTreeMap<String, Vec<String>>,
+) -> Result<(), DecodeError> {
+    if indexes.is_empty() {
+        return Ok(());
+    }
+    let table_key = encode_pubkey(&table.key);
+    let Some(addresses) = lookup_accounts.get(&table_key) else {
+        return Err(DecodeError::new(
+            "lookup_table_missing",
+            format!(
+                "Address Lookup Table {table_key} is required by the transaction but was not provided."
+            ),
+        ));
+    };
+    for &index in indexes {
+        let address = addresses.get(usize::from(index)).ok_or_else(|| {
+            DecodeError::new(
+                "lookup_table_index_out_of_bounds",
                 format!(
-                    "Instruction account index {index} is out of bounds for {} account keys.",
-                    account_keys.len()
+                    "Address Lookup Table {table_key} index {index} is out of bounds for {} address(es).",
+                    addresses.len()
                 ),
-            ));
-        }
+            )
+        })?;
+        let key = decode_pubkey(address).map_err(|_| {
+            DecodeError::new(
+                "invalid_lookup_account",
+                format!(
+                    "Address Lookup Table {table_key} contains an invalid base58-encoded 32-byte address at index {index}."
+                ),
+            )
+        })?;
+        keys.push(key);
+    }
+    Ok(())
+}
 
-        let decoded = decode_instruction(
-            program_key,
-            instruction.account_indices,
-            instruction.data,
-            &account_keys,
-        )?;
-        instructions.push(decoded.summary);
-        if let Some(closed_account) = decoded.closed_account {
-            closed_token_accounts.push(closed_account);
+fn decode_pubkey(encoded: &str) -> Result<[u8; PUBKEY_BYTES], DecodeError> {
+    const ALPHABET: &[u8; 58] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+
+    if encoded.len() < PUBKEY_BYTES || encoded.len() > 44 {
+        return Err(DecodeError::new(
+            "invalid_lookup_account",
+            "Base58 pubkey length must be between 32 and 44 characters.",
+        ));
+    }
+
+    let mut bytes: Vec<u8> = Vec::with_capacity(44);
+    for &character in encoded.as_bytes() {
+        let digit = ALPHABET
+            .iter()
+            .position(|&candidate| candidate == character)
+            .ok_or_else(|| {
+                DecodeError::new("invalid_lookup_account", "Invalid base58 character.")
+            })?;
+        let mut carry = digit as u32;
+        for byte in &mut bytes {
+            let value = u32::from(*byte) * 58 + carry;
+            *byte = (value & 0xff) as u8;
+            carry = value >> 8;
+        }
+        while carry > 0 {
+            bytes.push((carry & 0xff) as u8);
+            carry >>= 8;
         }
     }
 
-    Ok(SimulationSnapshot {
-        signer_pubkey: encode_pubkey(signer_key),
-        pre_sol_lamports: 0,
-        post_sol_lamports: 0,
-        has_incoming_asset_swap: false,
-        instructions,
-        cpi_calls: Vec::new(),
-        closed_token_accounts,
-    })
+    let leading_ones = encoded.bytes().take_while(|&byte| byte == b'1').count();
+    if bytes.len().saturating_add(leading_ones) > PUBKEY_BYTES {
+        return Err(DecodeError::new(
+            "invalid_lookup_account",
+            "Base58 pubkey exceeds 32 bytes.",
+        ));
+    }
+
+    let mut key = [0u8; PUBKEY_BYTES];
+    for (offset, byte) in bytes.iter().enumerate() {
+        let position = PUBKEY_BYTES - 1 - offset;
+        key[position] = *byte;
+    }
+    if encode_pubkey(&key) != encoded {
+        return Err(DecodeError::new(
+            "invalid_lookup_account",
+            "Base58 pubkey is not a canonical 32-byte key.",
+        ));
+    }
+    Ok(key)
 }
 
 struct CompiledInstruction<'a> {
@@ -405,36 +686,85 @@ fn read_compiled_instructions<'a>(
     Ok(instructions)
 }
 
-/// Parses the v0 Address Lookup Table section and returns the total number of
-/// lookup accounts the table entries declare (writable plus readonly). Table
-/// account contents are not part of the transaction and are never loaded here.
-fn read_address_table_lookups(cursor: &mut Cursor<'_>) -> Result<usize, DecodeError> {
+/// Parses the v0 Address Lookup Table section into table sections and returns
+/// the total number of declared lookup accounts (writable plus readonly).
+/// Table account contents are not part of the transaction and are never loaded
+/// here. Table and declared-account counts are capped to prevent memory
+/// exhaustion from adversarial payloads.
+fn read_address_table_lookups(
+    cursor: &mut Cursor<'_>,
+) -> Result<(Vec<LookupTableSection>, usize), DecodeError> {
     let lookup_count = usize::from(cursor.read_compact_u16("address lookup table count")?);
-    let mut lookup_account_count: usize = 0;
+    if lookup_count > MAX_LOOKUP_TABLES {
+        return Err(DecodeError::new(
+            "too_many_lookup_tables",
+            format!(
+                "Transaction declares {lookup_count} Address Lookup Tables; the maximum is {MAX_LOOKUP_TABLES}."
+            ),
+        ));
+    }
+
+    let mut tables = Vec::with_capacity(lookup_count);
+    let mut declared_lookup_accounts: usize = 0;
 
     for _ in 0..lookup_count {
-        cursor.read_slice(PUBKEY_BYTES, "address lookup table key")?;
+        let key_bytes = cursor.read_slice(PUBKEY_BYTES, "address lookup table key")?;
+        let key: [u8; PUBKEY_BYTES] = key_bytes.try_into().map_err(|_| {
+            DecodeError::new(
+                "invalid_header",
+                "Malformed address lookup table key in message.",
+            )
+        })?;
 
         let writable_count =
             usize::from(cursor.read_compact_u16("address lookup table writable index count")?);
-        cursor.read_slice(writable_count, "address lookup table writable indexes")?;
-
-        let readonly_count =
-            usize::from(cursor.read_compact_u16("address lookup table readonly index count")?);
-        cursor.read_slice(readonly_count, "address lookup table readonly indexes")?;
-
-        lookup_account_count = lookup_account_count
+        declared_lookup_accounts = declared_lookup_accounts
             .checked_add(writable_count)
-            .and_then(|count| count.checked_add(readonly_count))
             .ok_or_else(|| {
                 DecodeError::new(
                     "invalid_header",
                     "Address lookup table account count overflows the input buffer.",
                 )
             })?;
+        if declared_lookup_accounts > MAX_LOOKUP_ACCOUNTS {
+            return Err(too_many_lookup_accounts_error(declared_lookup_accounts));
+        }
+        let writable_indexes =
+            cursor.read_slice(writable_count, "address lookup table writable indexes")?;
+
+        let readonly_count =
+            usize::from(cursor.read_compact_u16("address lookup table readonly index count")?);
+        declared_lookup_accounts = declared_lookup_accounts
+            .checked_add(readonly_count)
+            .ok_or_else(|| {
+                DecodeError::new(
+                    "invalid_header",
+                    "Address lookup table account count overflows the input buffer.",
+                )
+            })?;
+        if declared_lookup_accounts > MAX_LOOKUP_ACCOUNTS {
+            return Err(too_many_lookup_accounts_error(declared_lookup_accounts));
+        }
+        let readonly_indexes =
+            cursor.read_slice(readonly_count, "address lookup table readonly indexes")?;
+
+        tables.push(LookupTableSection {
+            key,
+            writable_indexes: writable_indexes.to_vec(),
+            readonly_indexes: readonly_indexes.to_vec(),
+        });
     }
 
-    Ok(lookup_account_count)
+    Ok((tables, declared_lookup_accounts))
+}
+
+fn too_many_lookup_accounts_error(declared: usize) -> DecodeError {
+    DecodeError::new(
+        "too_many_lookup_accounts",
+        format!(
+            "Transaction declares {declared} lookup accounts; the maximum is {MAX_LOOKUP_ACCOUNTS}."
+        ),
+    )
 }
 
 fn unresolved_lookup_account_error(
