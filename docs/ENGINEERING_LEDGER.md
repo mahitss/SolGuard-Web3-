@@ -30,7 +30,7 @@ This ledger records milestone decisions, status, and verification evidence under
 | SG-M009.2 | Merge SG-M009.1 + LUT Account Type Validation & Playwright Browser E2E Suite | Complete (fast-forward merged into `main` at `564cafd` and pushed; ledger update at `abdd149`) |
 | SG-M010.1 | Deactivated LUT Rejection, Token-2022 Sensitive-Action Rule, Optional Token Balance Diffs & UI | Complete (fast-forward merged into `main` at `1029f20`; pushed to `origin/main` as part of SG-M010.2 at `2478767`) |
 | SG-M010.2 | RPC-Derived SPL Token Balance Diffs | Complete (fast-forward merged into `main` at `2478767` and pushed to `origin/main`) |
-| SG-M011.1 | Merge SG-M010.2 + Dodo Payments Test-Mode Webhook (HMAC-SHA256, Idempotent In-Memory Events) & Pricing/Upgrade UI | Complete locally on `feat/sg-m011-1-dodo-payments` (not merged or pushed) |
+| SG-M011.1 | Merge SG-M010.2 + Dodo Payments Test-Mode Webhook (HMAC-SHA256, Idempotent In-Memory Events) & Pricing/Upgrade UI | Complete (fast-forward merged into `main` at `ac71d0c` and pushed to `origin/main`) |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 
@@ -1178,7 +1178,7 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 
 ## SG-M011.1 — Merge SG-M010.2 + Dodo Payments Test-Mode Webhook & Pricing/Upgrade UI
 
-**Status:** Complete locally on `feat/sg-m011-1-dodo-payments` (not merged or pushed)
+**Status:** Complete (fast-forward merged into `main` at `ac71d0c` and pushed to `origin/main`)
 
 **Date:** 2026-12-30
 
@@ -1242,7 +1242,7 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 - **No entitlement enforcement:** The Pro tier is UI/Preview only; gateway rate limits, API key quotas/SLA, and priority RPC are not yet tiered by subscription.
 - **Hosted deployment:** No hosted URL smoke test or cloud deployment verification.
 - **Webhook surface:** Only the three core lifecycle event types are treated as processed; unknown events are acknowledged and recorded for dedupe without side effects.
-- **Branch state:** Complete locally on `feat/sg-m011-1-dodo-payments`; not merged into `main` and not pushed to `origin`.
+- **Branch state:** `feat/sg-m011-1-dodo-payments` was fast-forward merged into `main` at `ac71d0c` and pushed to `origin/main`.
 
 ## Update protocol
 
