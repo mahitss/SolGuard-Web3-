@@ -16,6 +16,7 @@ import {
   validateDecodeRequest,
   validateRequestJson,
 } from "../lib/validate";
+import { PlansBilling } from "./PlansBilling";
 import { Playground, type PlaygroundMode } from "./Playground";
 import { RiskReportPanel } from "./RiskReportPanel";
 
@@ -174,6 +175,8 @@ export function Console() {
           endpoint={mode === "raw-tx" ? "/v1/decode-evaluate" : "/v1/simulate"}
         />
       </div>
+
+      <PlansBilling />
 
       <footer className="border-t border-slate-800 pt-5 text-xs leading-5 text-slate-500">
         SolGuard Console · Gateway{" "}

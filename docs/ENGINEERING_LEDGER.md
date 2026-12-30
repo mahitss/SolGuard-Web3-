@@ -30,6 +30,7 @@ This ledger records milestone decisions, status, and verification evidence under
 | SG-M009.2 | Merge SG-M009.1 + LUT Account Type Validation & Playwright Browser E2E Suite | Complete (fast-forward merged into `main` at `564cafd` and pushed; ledger update at `abdd149`) |
 | SG-M010.1 | Deactivated LUT Rejection, Token-2022 Sensitive-Action Rule, Optional Token Balance Diffs & UI | Complete (fast-forward merged into `main` at `1029f20`; pushed to `origin/main` as part of SG-M010.2 at `2478767`) |
 | SG-M010.2 | RPC-Derived SPL Token Balance Diffs | Complete (fast-forward merged into `main` at `2478767` and pushed to `origin/main`) |
+| SG-M011.1 | Merge SG-M010.2 + Dodo Payments Test-Mode Webhook (HMAC-SHA256, Idempotent In-Memory Events) & Pricing/Upgrade UI | Complete locally on `feat/sg-m011-1-dodo-payments` (not merged or pushed) |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 
@@ -1174,6 +1175,74 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 - **Best-effort token enrichment:** token discovery or pre-account fetch failures yield empty token diffs without failing simulation; only SOL `getBalance` and `simulateTransaction` remain fatal. Token-2022 extension state (transfer fees/hooks/permanent delegate) beyond the base account layout is not parsed.
 - **Branch state:** `feat/sg-m010-2-rpc-token-diffs` was fast-forward merged into `main` at `2478767` and pushed to `origin/main`.
 - Existing outstanding items remain: gateway in-memory rate limiting, distributed observability/metrics/tracing, and Dodo Payments test-mode / hosted URL verification.
+
+## SG-M011.1 — Merge SG-M010.2 + Dodo Payments Test-Mode Webhook & Pricing/Upgrade UI
+
+**Status:** Complete locally on `feat/sg-m011-1-dodo-payments` (not merged or pushed)
+
+**Date:** 2026-12-30
+
+**Branch:** `main` already contained SG-M010.2 (`2478767`) plus the documentation sync commit `e256e14`; `git merge --ff-only feat/sg-m010-2-rpc-token-diffs` returned "Already up to date." Created `feat/sg-m011-1-dodo-payments` from `main` at `e256e14`.
+
+**Scope:** `gateway/internal/billing/billing.go` (new), `gateway/internal/billing/billing_test.go` (new), `gateway/main.go`, `gateway/main_test.go`, `web/components/PlansBilling.tsx` (new), `web/components/Console.tsx`, `web/e2e/console.spec.ts`, `.env.example`, and `docs/ENGINEERING_LEDGER.md`. `engine/` and `sdk/` were not modified; no new Go modules, npm packages, or Rust crates were added. The gateway continues to use the Go standard library only.
+
+**Delivered — Dodo Payments webhook handler (`gateway/internal/billing/`, `gateway/main.go`):**
+
+- Added optional `DODO_PAYMENTS_WEBHOOK_SECRET` (`billing.EnvVar`). When unset/empty (or no billing processor is injected), `POST /webhooks/dodo` returns `503` with `{"error":{"code":"billing_not_configured","message":"Dodo Payments billing webhook is not configured."}}`; local development works without Dodo keys.
+- Registered `POST /webhooks/dodo`. Non-POST methods return `405 method_not_allowed` with `Allow: POST`; configured CORS headers are applied consistently with existing routes.
+- Raw body is read with a 1 MiB cap (`Content-Length` precheck plus `http.MaxBytesReader`), returning `413 payload_too_large` for oversized declared or streamed bodies.
+- Signature verification happens before JSON decoding and uses HMAC-SHA256 + `crypto/subtle.ConstantTimeCompare`. Accepts `webhook-signature` or fallback `X-Dodo-Signature` headers, and supports hex or base64 32-byte digests, optional `sha256=`/`v1=` prefixes, and common `v1,<signature>` formats. Missing or invalid signatures return `401 invalid_signature` (including for malformed JSON bodies, proving signature-first ordering).
+- After a valid signature, JSON must be a non-empty object with an event ID (`id`, `event_id`, `eventId`, or `webhook-id` header fallback) and event type (`type` or `event_type`). Malformed/non-object JSON returns `400 invalid_json`; missing/oversized event fields return `400 invalid_event`.
+- Core lifecycle events `payment.succeeded`, `subscription.active`, and `subscription.cancelled` return `200` with `Status: "processed"`; unknown event types are acknowledged with `Status: "ignored"`. Event IDs are recorded in a mutex-protected in-memory map; replays of any processed event ID return `200` with `Status: "duplicate"` (idempotent, not reprocessed).
+- The handler never logs `DODO_PAYMENTS_WEBHOOK_SECRET`, raw signature headers, or customer/payment payloads. It retains only the minimal event ID/type in memory; access logging remains the existing method/path/status/duration/request-id JSON line.
+
+**Delivered — Plans & Billing UI (`web/components/PlansBilling.tsx`, `web/components/Console.tsx`):**
+
+- Added a compact, non-intrusive **Plans & Billing** section below the console workspace and above the footer, clearly labeled `Test Mode / Preview`.
+- Shows two responsive tiers: **Free** (Local / Developer; offline decode + 8-rule engine, local rate limits, optional `SOLANA_RPC_URL` simulation, no payment method) and **Pro** (Preview tier; higher gateway rate limits, priority RPC enrichment, API key SLA, Dodo test-mode checkout).
+- Reads optional `NEXT_PUBLIC_DODO_CHECKOUT_URL` at build time. Only `http://` or `https://` URLs are accepted; configured URLs render a "Continue to Test-Mode Checkout" link with `target="_blank"` and `rel="noopener noreferrer"`. When unset/empty/invalid, renders a disabled "Upgrade to Pro (Test Mode)" button with guidance to set `NEXT_PUBLIC_DODO_CHECKOUT_URL`. No secret API keys are embedded in `web/` or `NEXT_PUBLIC_*` variables.
+
+**Delivered — Environment documentation (`.env.example`):**
+
+- Documented `DODO_PAYMENTS_WEBHOOK_SECRET` (commented placeholder, describes `503 billing_not_configured` when unset, HMAC-SHA256 verification, and never exposing it to the browser).
+- Documented `NEXT_PUBLIC_DODO_CHECKOUT_URL` (commented public test-mode checkout link placeholder, disabled-button fallback, and no secrets in `NEXT_PUBLIC_*`).
+- Updated header notes to reflect active gateway/engine/web environment variables, including `SOLANA_RPC_URL` and the new Dodo variables.
+
+**Tests added:**
+
+- `gateway/internal/billing/billing_test.go` (7 top-level tests): valid hex/base64/prefixed/multi-token signatures; invalid/missing/wrong-secret/tampered signatures; processor configuration; idempotent processing of all three core event types; webhook-id header fallback and unknown event type; error mapping for unconfigured/invalid-signature/malformed-JSON/missing-event; non-object and trailing-garbage JSON rejection.
+- `gateway/main_test.go` (8 new top-level tests + subtests): `503 billing_not_configured` for nil/empty processors; core event processing and replay dedup via both signature headers; `webhook-id` fallback dedup; `401 invalid_signature` before JSON decoding; `413 payload_too_large` for declared and unknown content length; malformed JSON/array/missing-ID/missing-type `400`; `405` wrong method; and a log/response leak test confirming secret, signature, customer email/name are absent from logs and responses.
+- `web/e2e/console.spec.ts` (1 new test × desktop + mobile = 2 additional runs): asserts the Plans & Billing section, Test Mode / Preview label, Free/Pro tiers and Pro features, disabled checkout button with guidance when unconfigured (or safe link attributes when configured), section bounding box within viewport, and zero horizontal overflow on desktop `1280x800` and mobile `390x844`.
+
+**Verification evidence:**
+
+| Check | Working directory | Command | Result |
+| --- | --- | --- | --- |
+| Gateway tests | `gateway/` | `go test -count=1 -v ./...` | Pass — 5 packages, 83 top-level tests (84 subtests, 167 PASS lines), 0 failures, exit 0 |
+| Go static analysis | `gateway/` | `go vet ./...` | Pass — exit 0, no output |
+| Web typecheck | `web/` | `pnpm typecheck` | Pass — exit 0, no output |
+| Web production build | `web/` | `pnpm build` | Pass — Next.js 16.5.3 production build succeeded, exit 0 |
+| Playwright E2E | `web/` | `pnpm test:e2e` | Pass — 14/14 tests (7 desktop + 7 mobile), exit 0 |
+| Scope check | repository root | `git diff --name-only` | Only `gateway/`, `web/`, `.env.example`, and this ledger changed; `engine/` and `sdk/` untouched |
+| Secret scan | repository root | review of changed files | No real Dodo secrets, webhook secrets, or API keys committed; `.env.example` uses commented placeholders only |
+
+**Security checks:**
+
+- HMAC-SHA256 verification uses `crypto/subtle.ConstantTimeCompare` over fixed 32-byte digests; verification occurs before any JSON decoding or event-field parsing.
+- Webhook secret is read from `DODO_PAYMENTS_WEBHOOK_SECRET` only on the gateway; never sent to the browser, never placed in `NEXT_PUBLIC_*`, never logged, and never echoed in error responses.
+- Raw signature header, webhook secret, and customer/payment payload fields are excluded from access logs and handler responses; tests assert their absence.
+- Request body is capped at 1 MiB before signature verification/parsing; event ID and type lengths are bounded (`256`/`100` chars); dedupe state is mutex-protected for concurrent requests.
+- Billing remains strictly optional: with no secret configured, the endpoint returns structured `503` and all existing gateway routes and local development remain unaffected.
+- Web checkout configuration accepts only `http://`/`https://` URLs; external links use `noopener noreferrer`; no `dangerouslySetInnerHTML` introduced.
+
+**Known limitations / remaining (for next phase):**
+
+- **In-memory billing state:** Deduplication is per gateway process and resets on restart; there is no PostgreSQL persistence, customer/subscription entitlement storage, or multi-replica dedupe.
+- **Live Dodo dashboard test:** Not performed; HMAC formats are covered by unit/integration tests with synthetic secrets and payloads. No live Dodo Payments webhook delivery or test-mode checkout link was exercised.
+- **No entitlement enforcement:** The Pro tier is UI/Preview only; gateway rate limits, API key quotas/SLA, and priority RPC are not yet tiered by subscription.
+- **Hosted deployment:** No hosted URL smoke test or cloud deployment verification.
+- **Webhook surface:** Only the three core lifecycle event types are treated as processed; unknown events are acknowledged and recorded for dedupe without side effects.
+- **Branch state:** Complete locally on `feat/sg-m011-1-dodo-payments`; not merged into `main` and not pushed to `origin`.
 
 ## Update protocol
 

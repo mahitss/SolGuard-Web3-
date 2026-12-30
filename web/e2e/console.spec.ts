@@ -611,6 +611,74 @@ test("optional X-API-Key is masked, sent only on POSTs, and never persisted", as
   expect(JSON.stringify(storageAfterReload)).not.toContain(apiKey);
 });
 
+test("plans and billing section renders test mode tiers without overflow", async ({
+  page,
+}, testInfo) => {
+  await installGatewayRoutes(page);
+  await page.goto("/");
+  await expect(statusBadge(page, "Gateway")).toContainText("ok");
+
+  const section = page.getByTestId("plans-billing");
+  await expect(section).toBeVisible();
+  await expect(
+    section.getByRole("heading", { name: "Plans & Billing" }),
+  ).toBeVisible();
+  await expect(section.getByText("Test Mode / Preview")).toBeVisible();
+  await expect(
+    section.getByRole("heading", { name: "Free", exact: true }),
+  ).toBeVisible();
+  await expect(
+    section.getByRole("heading", { name: "Pro", exact: true }),
+  ).toBeVisible();
+  await expect(section.getByText("Higher gateway rate limits")).toBeVisible();
+  await expect(section.getByText("Priority RPC enrichment")).toBeVisible();
+  await expect(section.getByText("API key SLA")).toBeVisible();
+
+  const configuredCheckout = process.env.NEXT_PUBLIC_DODO_CHECKOUT_URL?.trim();
+  if (configuredCheckout) {
+    const checkoutLink = section.getByRole("link", {
+      name: "Continue to Test-Mode Checkout",
+    });
+    await expect(checkoutLink).toBeVisible();
+    await expect(checkoutLink).toHaveAttribute("target", "_blank");
+    await expect(checkoutLink).toHaveAttribute(
+      "rel",
+      /noopener noreferrer/,
+    );
+  } else {
+    const upgradeButton = section.getByRole("button", {
+      name: "Upgrade to Pro (Test Mode)",
+    });
+    await expect(upgradeButton).toBeVisible();
+    await expect(upgradeButton).toBeDisabled();
+    await expect(
+      section.getByText(/Set NEXT_PUBLIC_DODO_CHECKOUT_URL/),
+    ).toBeVisible();
+  }
+
+  const viewport = page.viewportSize();
+  expect(viewport).toEqual(
+    testInfo.project.name === "mobile"
+      ? { width: 390, height: 844 }
+      : { width: 1280, height: 800 },
+  );
+
+  const box = await section.boundingBox();
+  expect(box).not.toBeNull();
+  if (box) {
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(viewport!.width);
+  }
+
+  const metrics = await page.evaluate(() => ({
+    docScrollWidth: document.documentElement.scrollWidth,
+    docClientWidth: document.documentElement.clientWidth,
+    bodyScrollWidth: document.body.scrollWidth,
+  }));
+  expect(metrics.docScrollWidth).toBeLessThanOrEqual(metrics.docClientWidth);
+  expect(metrics.bodyScrollWidth).toBeLessThanOrEqual(metrics.docClientWidth);
+});
+
 test("primary layout has no horizontal overflow on desktop or mobile", async ({
   page,
 }, testInfo) => {

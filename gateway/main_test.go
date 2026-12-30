@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/mahitss/solguard/gateway/internal/auth"
+	"github.com/mahitss/solguard/gateway/internal/billing"
 	"github.com/mahitss/solguard/gateway/internal/engine"
 	"github.com/mahitss/solguard/gateway/internal/ratelimit"
 )
@@ -1542,4 +1544,248 @@ func TestUnknownRouteReturnsStructured404(t *testing.T) {
 	gw.routes().ServeHTTP(recorder, request)
 
 	assertErrorResponse(t, recorder.Result(), recorder.Body.Bytes(), http.StatusNotFound, "not_found")
+}
+
+const testDodoWebhookSecret = "whsec_test_gateway_webhook_secret"
+
+func signDodoBody(secret string, body []byte) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write(body)
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func newDodoTestGateway(secret string, logWriter io.Writer) *gateway {
+	gw := newTestGateway("http://127.0.0.1:1", time.Second, nil, "")
+	gw.billing = billing.New(secret)
+	if logWriter != nil {
+		gw.logWriter = logWriter
+	}
+	return gw
+}
+
+func doDodoWebhookRequest(t *testing.T, gatewayServerURL string, body []byte, headerName, signature, webhookID string) (*http.Response, []byte) {
+	t.Helper()
+	request, err := http.NewRequest(http.MethodPost, gatewayServerURL+"/webhooks/dodo", bytes.NewReader(body))
+	if err != nil {
+		t.Fatalf("new webhook request: %v", err)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	if headerName != "" {
+		request.Header.Set(headerName, signature)
+	}
+	if webhookID != "" {
+		request.Header.Set(billing.WebhookIDHeader, webhookID)
+	}
+	response, err := newTestHTTPClient().Do(request)
+	if err != nil {
+		t.Fatalf("POST /webhooks/dodo: %v", err)
+	}
+	defer response.Body.Close()
+	responseBody, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatalf("read webhook response body: %v", err)
+	}
+	return response, responseBody
+}
+
+func TestDodoWebhookUnsetSecretReturns503BillingNotConfigured(t *testing.T) {
+	for name, configure := range map[string]func() *gateway{
+		"nil billing processor": func() *gateway {
+			return newTestGateway("http://127.0.0.1:1", time.Second, nil, "")
+		},
+		"empty secret": func() *gateway {
+			return newDodoTestGateway("", nil)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gw := configure()
+			gatewayServer := newTestGatewayServer(t, gw)
+			body := []byte(`{"id":"evt_unconfigured","type":"payment.succeeded"}`)
+			response, responseBody := doDodoWebhookRequest(t, gatewayServer.URL, body, billing.SignatureHeader, signDodoBody("any", body), "")
+			assertErrorResponse(t, response, responseBody, http.StatusServiceUnavailable, "billing_not_configured")
+		})
+	}
+}
+
+func TestDodoWebhookProcessesCoreEventsAndDeduplicatesReplays(t *testing.T) {
+	gw := newDodoTestGateway(testDodoWebhookSecret, nil)
+	gatewayServer := newTestGatewayServer(t, gw)
+	events := []struct {
+		id          string
+		eventType   string
+		headerName  string
+	}{
+		{id: "evt_payment_1", eventType: "payment.succeeded", headerName: billing.SignatureHeader},
+		{id: "evt_sub_active_1", eventType: "subscription.active", headerName: billing.AlternateSignatureHeader},
+		{id: "evt_sub_cancel_1", eventType: "subscription.cancelled", headerName: billing.SignatureHeader},
+	}
+
+	for _, event := range events {
+		body := []byte(`{"id":"` + event.id + `","type":"` + event.eventType + `","data":{"test_mode":true}}`)
+		signature := signDodoBody(testDodoWebhookSecret, body)
+
+		firstResponse, firstBody := doDodoWebhookRequest(t, gatewayServer.URL, body, event.headerName, signature, "")
+		if firstResponse.StatusCode != http.StatusOK {
+			t.Fatalf("%s first status = %d, want 200 (body=%s)", event.eventType, firstResponse.StatusCode, firstBody)
+		}
+		var firstOutcome billing.Outcome
+		if err := json.Unmarshal(firstBody, &firstOutcome); err != nil {
+			t.Fatalf("decode first outcome: %v (body=%s)", err, firstBody)
+		}
+		if firstOutcome.Status != "processed" || firstOutcome.EventID != event.id || firstOutcome.EventType != event.eventType {
+			t.Fatalf("first outcome = %+v, want processed %s/%s", firstOutcome, event.id, event.eventType)
+		}
+
+		replayResponse, replayBody := doDodoWebhookRequest(t, gatewayServer.URL, body, event.headerName, signature, "")
+		if replayResponse.StatusCode != http.StatusOK {
+			t.Fatalf("%s replay status = %d, want 200 (body=%s)", event.eventType, replayResponse.StatusCode, replayBody)
+		}
+		var replayOutcome billing.Outcome
+		if err := json.Unmarshal(replayBody, &replayOutcome); err != nil {
+			t.Fatalf("decode replay outcome: %v (body=%s)", err, replayBody)
+		}
+		if replayOutcome.Status != "duplicate" || replayOutcome.EventID != event.id {
+			t.Fatalf("replay outcome = %+v, want duplicate for %s", replayOutcome, event.id)
+		}
+	}
+}
+
+func TestDodoWebhookAcceptsWebhookIDHeaderForDeduplication(t *testing.T) {
+	gw := newDodoTestGateway(testDodoWebhookSecret, nil)
+	gatewayServer := newTestGatewayServer(t, gw)
+	body := []byte(`{"type":"subscription.active"}`)
+	signature := signDodoBody(testDodoWebhookSecret, body)
+
+	firstResponse, firstBody := doDodoWebhookRequest(t, gatewayServer.URL, body, billing.SignatureHeader, signature, "evt_header_id_1")
+	if firstResponse.StatusCode != http.StatusOK {
+		t.Fatalf("first status = %d, want 200 (body=%s)", firstResponse.StatusCode, firstBody)
+	}
+	replayResponse, replayBody := doDodoWebhookRequest(t, gatewayServer.URL, body, billing.SignatureHeader, signature, "evt_header_id_1")
+	if replayResponse.StatusCode != http.StatusOK {
+		t.Fatalf("replay status = %d, want 200 (body=%s)", replayResponse.StatusCode, replayBody)
+	}
+	if !strings.Contains(string(replayBody), `"status":"duplicate"`) {
+		t.Fatalf("replay body = %s, want duplicate status", replayBody)
+	}
+}
+
+func TestDodoWebhookRejectsMissingAndInvalidSignaturesBeforeJSONDecoding(t *testing.T) {
+	gw := newDodoTestGateway(testDodoWebhookSecret, nil)
+	gatewayServer := newTestGatewayServer(t, gw)
+
+	cases := []struct {
+		name      string
+		body      []byte
+		signature string
+	}{
+		{name: "missing signature", body: []byte(`{"id":"evt_1","type":"payment.succeeded"}`), signature: ""},
+		{name: "invalid signature", body: []byte(`{"id":"evt_1","type":"payment.succeeded"}`), signature: "deadbeef"},
+		{name: "tampered body", body: []byte(`{"id":"evt_1","type":"payment.cancelled"}`), signature: signDodoBody(testDodoWebhookSecret, []byte(`{"id":"evt_1","type":"payment.succeeded"}`))},
+		{name: "malformed JSON still rejected as signature first", body: []byte(`{"id":`), signature: ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			response, body := doDodoWebhookRequest(t, gatewayServer.URL, tc.body, billing.SignatureHeader, tc.signature, "")
+			assertErrorResponse(t, response, body, http.StatusUnauthorized, "invalid_signature")
+			if strings.Contains(string(body), testDodoWebhookSecret) || (tc.signature != "" && strings.Contains(string(body), tc.signature)) {
+				t.Fatalf("response leaked secret or signature: %s", body)
+			}
+		})
+	}
+}
+
+func TestDodoWebhookRejectsOversizedBodyWith413(t *testing.T) {
+	gw := newDodoTestGateway(testDodoWebhookSecret, nil)
+	oversizedBody := bytes.Repeat([]byte("a"), maxRequestBodyBytes+1)
+
+	t.Run("declared Content-Length", func(t *testing.T) {
+		request := httptest.NewRequest(http.MethodPost, "/webhooks/dodo", bytes.NewReader(oversizedBody))
+		request.Header.Set("Content-Type", "application/json")
+		recorder := httptest.NewRecorder()
+
+		gw.routes().ServeHTTP(recorder, request)
+
+		assertErrorResponse(t, recorder.Result(), recorder.Body.Bytes(), http.StatusRequestEntityTooLarge, "payload_too_large")
+	})
+
+	t.Run("unknown Content-Length uses MaxBytesReader", func(t *testing.T) {
+		request := httptest.NewRequest(http.MethodPost, "/webhooks/dodo", io.NopCloser(bytes.NewReader(oversizedBody)))
+		request.ContentLength = -1
+		request.Header.Set("Content-Type", "application/json")
+		recorder := httptest.NewRecorder()
+
+		gw.routes().ServeHTTP(recorder, request)
+
+		assertErrorResponse(t, recorder.Result(), recorder.Body.Bytes(), http.StatusRequestEntityTooLarge, "payload_too_large")
+	})
+}
+
+func TestDodoWebhookRejectsMalformedJSONAndMissingEventFields(t *testing.T) {
+	gw := newDodoTestGateway(testDodoWebhookSecret, nil)
+	gatewayServer := newTestGatewayServer(t, gw)
+
+	cases := []struct {
+		name     string
+		body     []byte
+		wantCode string
+	}{
+		{name: "truncated JSON", body: []byte(`{"id":`), wantCode: "invalid_json"},
+		{name: "array JSON", body: []byte(`[]`), wantCode: "invalid_json"},
+		{name: "missing event ID", body: []byte(`{"type":"payment.succeeded"}`), wantCode: "invalid_event"},
+		{name: "missing event type", body: []byte(`{"id":"evt_missing_type"}`), wantCode: "invalid_event"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			signature := signDodoBody(testDodoWebhookSecret, tc.body)
+			response, body := doDodoWebhookRequest(t, gatewayServer.URL, tc.body, billing.SignatureHeader, signature, "")
+			assertErrorResponse(t, response, body, http.StatusBadRequest, tc.wantCode)
+		})
+	}
+}
+
+func TestDodoWebhookRejectsWrongMethod(t *testing.T) {
+	gw := newDodoTestGateway(testDodoWebhookSecret, nil)
+	gatewayServer := newTestGatewayServer(t, gw)
+	response, body := doJSONRequest(t, newTestHTTPClient(), http.MethodGet, gatewayServer.URL+"/webhooks/dodo", "", "")
+	if response.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("status = %d, want 405 (body=%s)", response.StatusCode, body)
+	}
+	if got := response.Header.Get("Allow"); got != http.MethodPost {
+		t.Fatalf("Allow = %q, want POST", got)
+	}
+	assertErrorResponse(t, response, body, http.StatusMethodNotAllowed, "method_not_allowed")
+}
+
+func TestDodoWebhookDoesNotLogSecretSignatureOrPayload(t *testing.T) {
+	var logBuffer bytes.Buffer
+	gw := newDodoTestGateway(testDodoWebhookSecret, &logBuffer)
+	gatewayServer := newTestGatewayServer(t, gw)
+
+	body := []byte(`{"id":"evt_private_1","type":"payment.succeeded","data":{"customer_email":"alice@example.com","customer_name":"Alice Example"}}`)
+	signature := signDodoBody(testDodoWebhookSecret, body)
+	response, responseBody := doDodoWebhookRequest(t, gatewayServer.URL, body, billing.SignatureHeader, signature, "")
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body=%s)", response.StatusCode, responseBody)
+	}
+
+	logs := logBuffer.String()
+	if logs == "" {
+		t.Fatal("expected one structured access log entry")
+	}
+	for _, forbidden := range []string{
+		testDodoWebhookSecret,
+		signature,
+		"alice@example.com",
+		"Alice Example",
+		"customer_email",
+	} {
+		if strings.Contains(logs, forbidden) {
+			t.Fatalf("access log leaked %q: %s", forbidden, logs)
+		}
+	}
+	for _, forbidden := range []string{testDodoWebhookSecret, signature, "alice@example.com", "Alice Example"} {
+		if strings.Contains(string(responseBody), forbidden) {
+			t.Fatalf("response leaked %q: %s", forbidden, responseBody)
+		}
+	}
 }

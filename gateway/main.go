@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/mahitss/solguard/gateway/internal/auth"
+	"github.com/mahitss/solguard/gateway/internal/billing"
 	"github.com/mahitss/solguard/gateway/internal/engine"
 	"github.com/mahitss/solguard/gateway/internal/ratelimit"
 )
@@ -58,6 +59,7 @@ type gatewayConfig struct {
 	Limiter       *ratelimit.Limiter
 	AllowedOrigin string
 	Auth          *auth.Authenticator
+	Billing       *billing.Processor
 	LogWriter     io.Writer
 }
 
@@ -66,6 +68,7 @@ type gateway struct {
 	limiter       *ratelimit.Limiter
 	allowedOrigin string
 	auth          *auth.Authenticator
+	billing       *billing.Processor
 	logMu         sync.Mutex
 	logWriter     io.Writer
 }
@@ -85,6 +88,7 @@ func newGateway(cfg gatewayConfig) *gateway {
 		limiter:       limiter,
 		allowedOrigin: strings.TrimSpace(cfg.AllowedOrigin),
 		auth:          cfg.Auth,
+		billing:       cfg.Billing,
 		logWriter:     logWriter,
 	}
 }
@@ -103,6 +107,7 @@ func (g *gateway) routes() http.Handler {
 	mux.HandleFunc("/health", g.handleHealth)
 	mux.HandleFunc("/v1/simulate", g.handleSimulate)
 	mux.HandleFunc("/v1/decode-evaluate", g.handleDecodeEvaluate)
+	mux.HandleFunc("/webhooks/dodo", g.handleDodoWebhook)
 	mux.HandleFunc("/", g.handleNotFound)
 	return g.withRequestLogging(mux)
 }
@@ -237,6 +242,71 @@ func (g *gateway) handleEngineRoute(w http.ResponseWriter, r *http.Request, rout
 	}
 
 	writeRawJSON(w, result.StatusCode, result.Body)
+}
+
+// handleDodoWebhook verifies and processes optional Dodo Payments webhooks.
+// The signing secret is never logged or returned, and signature verification
+// happens before any JSON decoding. When billing is unconfigured the endpoint
+// returns 503 billing_not_configured.
+func (g *gateway) handleDodoWebhook(w http.ResponseWriter, r *http.Request) {
+	g.applyCORS(w, r)
+
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "Only POST is supported for /webhooks/dodo.")
+		return
+	}
+
+	if g.billing == nil || !g.billing.Configured() {
+		writeError(w, http.StatusServiceUnavailable, "billing_not_configured", "Dodo Payments billing webhook is not configured.")
+		return
+	}
+
+	if r.ContentLength > maxRequestBodyBytes {
+		writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "Request body exceeds the 1 MiB limit.")
+		return
+	}
+
+	var body []byte
+	if r.Body != nil {
+		limitedBody := http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+		var err error
+		body, err = io.ReadAll(limitedBody)
+		if err != nil {
+			var maxBytesErr *http.MaxBytesError
+			if errors.As(err, &maxBytesErr) {
+				writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "Request body exceeds the 1 MiB limit.")
+				return
+			}
+			writeError(w, http.StatusBadRequest, "invalid_request", "Failed to read request body.")
+			return
+		}
+	}
+	if len(body) > maxRequestBodyBytes {
+		writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "Request body exceeds the 1 MiB limit.")
+		return
+	}
+
+	signature := r.Header.Get(billing.SignatureHeader)
+	if strings.TrimSpace(signature) == "" {
+		signature = r.Header.Get(billing.AlternateSignatureHeader)
+	}
+	outcome, err := g.billing.Process(body, signature, r.Header.Get(billing.WebhookIDHeader))
+	if err != nil {
+		switch {
+		case errors.Is(err, billing.ErrNotConfigured):
+			writeError(w, http.StatusServiceUnavailable, "billing_not_configured", "Dodo Payments billing webhook is not configured.")
+		case errors.Is(err, billing.ErrInvalidSignature):
+			writeError(w, http.StatusUnauthorized, "invalid_signature", "Invalid or missing webhook signature.")
+		case errors.Is(err, billing.ErrInvalidJSON):
+			writeError(w, http.StatusBadRequest, "invalid_json", "Webhook body must be a valid JSON event object.")
+		default:
+			writeError(w, http.StatusBadRequest, "invalid_event", "Webhook event must include an id and type.")
+		}
+		return
+	}
+
+	writeJSON(w, http.StatusOK, outcome)
 }
 
 const (
@@ -490,6 +560,7 @@ func main() {
 		Limiter:       ratelimit.New(limit, window),
 		AllowedOrigin: os.Getenv("ALLOWED_ORIGIN"),
 		Auth:          authenticator,
+		Billing:       billing.NewFromEnv(),
 		LogWriter:     os.Stdout,
 	})
 	server := newHTTPServer(":"+port, gw.routes())
