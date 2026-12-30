@@ -112,3 +112,9 @@ export interface HealthResponse {
   engine?: string | undefined;
   version?: string | undefined;
 }
+
+export interface BillingStatus {
+  account_id: string;
+  plan: "free" | "pro";
+  status: "active" | "cancelled";
+}

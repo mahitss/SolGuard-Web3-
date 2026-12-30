@@ -176,7 +176,7 @@ export function Console() {
         />
       </div>
 
-      <PlansBilling />
+      <PlansBilling apiKey={apiKey} />
 
       <footer className="border-t border-slate-800 pt-5 text-xs leading-5 text-slate-500">
         SolGuard Console · Gateway{" "}

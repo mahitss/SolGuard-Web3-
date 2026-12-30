@@ -32,6 +32,7 @@ This ledger records milestone decisions, status, and verification evidence under
 | SG-M010.2 | RPC-Derived SPL Token Balance Diffs | Complete (fast-forward merged into `main` at `2478767` and pushed to `origin/main`) |
 | SG-M011.1 | Merge SG-M010.2 + Dodo Payments Test-Mode Webhook (HMAC-SHA256, Idempotent In-Memory Events) & Pricing/Upgrade UI | Complete (fast-forward merged into `main` at `ac71d0c` and pushed to `origin/main`) |
 | SG-M011.2 | Durable Billing Store Abstraction, Optional PostgreSQL Persistence & Authenticated Entitlement Status | Complete (fast-forward merged into `main` at `1f6f4c1` and pushed to `origin/main`) |
+| SG-M012.1 | Tier-Aware Gateway Rate Limits, SDK `billingStatus()` & Live Console Plan Lookup | Complete locally on `feat/sg-m012-1-entitlement-enforcement` (not merged or pushed) |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 
@@ -1302,6 +1303,71 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 - **Entitlement enforcement:** Pro entitlements are persisted and queryable but not yet enforced by gateway rate limits, API quotas, or RPC priority.
 - **PII-derived account identifiers:** Account IDs come from webhook payload identifiers (`account_id`/`customer_id`); real Dodo payload field mapping should be confirmed against live test-mode deliveries.
 - **Branch state:** `feat/sg-m011-2-billing-persistence` was pushed to `origin` and fast-forward merged into `main` at `1f6f4c1`; `main` was pushed to `origin/main`.
+
+## SG-M012.1 - Tier-Aware Gateway Rate Limits, SDK `billingStatus()` & Live Console Plan Lookup
+
+**Status:** Complete locally on `feat/sg-m012-1-entitlement-enforcement` (not merged or pushed)
+
+**Date:** 2026-12-30
+
+**Base:** Branch created from `main` at `7bdd046` (`docs(ledger): mark SG-M011.2 merged and pushed`), which contains SG-M011.2 (`1f6f4c1`).
+
+**Scope:** `gateway/main.go`, `gateway/main_test.go`, `sdk/src/types.ts`, `sdk/src/client.ts`, `sdk/src/index.ts`, `sdk/test/client.test.mjs`, `web/components/PlansBilling.tsx`, `web/components/Console.tsx`, `web/e2e/console.spec.ts`, `.env.example`, and `docs/ENGINEERING_LEDGER.md`. `engine/` was not modified. No new Go modules, Rust crates, or npm packages were added.
+
+**Delivered - gateway entitlement enforcement:**
+
+- Added optional `PRO_RATE_LIMIT_REQUESTS` configuration: positive integer, defaults to `300`, and uses the configured `RATE_LIMIT_WINDOW`. Invalid non-positive/non-integer values fail startup with a sanitized validation error.
+- `POST /v1/simulate` and `POST /v1/decode-evaluate` select the Pro limiter only when `X-Account-ID` is present, within the existing 256-character account bound, and `billing.Store.GetEntitlement` returns `plan == "pro"` and `status == "active"`. Missing headers, unknown/free/cancelled accounts, absent billing stores, and store lookup errors/timeouts safely fall back to the default limiter.
+- Bounded the entitlement lookup with a 2-second derived context so a slow store cannot hold requests indefinitely.
+- Existing single-limiter `newGateway` behavior remains backwards compatible when no separate Pro limiter is configured.
+- CORS preflight for engine routes and `/v1/billing/status` now advertises `Access-Control-Allow-Headers: Content-Type, X-API-Key, X-Account-ID` when CORS is enabled.
+
+**Delivered - SDK:**
+
+- Added `BillingStatus` (`account_id: string`, `plan: "free" | "pro"`, `status: "active" | "cancelled"`) in `sdk/src/types.ts` and re-exported it from `sdk/src/index.ts`.
+- Added `SolGuardClient.billingStatus(accountId)` calling `GET /v1/billing/status?account_id=<encodeURIComponent(accountId)>`, forwarding the configured `X-API-Key` while keeping `GET /health` unauthenticated.
+- Validates response shape strictly and maps `401` errors through `SolGuardApiError` without echoing the API key.
+
+**Delivered - web console:**
+
+- Added a compact "Check Plan Status" `account_id` form in `PlansBilling` that calls `client.billingStatus(accountId)` with the console's current in-memory `apiKey`.
+- Renders only escaped React text for the `Free`/`Pro` plan badge and `active`/`cancelled` status, plus clean validation, `401` guidance, and generic error handling.
+- No `X-API-Key` or `account_id` is written to `localStorage`/`sessionStorage`, and no `dangerouslySetInnerHTML` is used.
+
+**Tests added:**
+
+- `gateway/main_test.go`: active Pro account gets the higher limit on both engine routes; missing header, unknown account, cancelled account, and failing-store lookup all fall back to the default limiter; `PRO_RATE_LIMIT_REQUESTS` parsing/default/validation; CORS preflight advertises `X-Account-ID`.
+- `sdk/test/client.test.mjs`: URL encoding including reserved characters, `X-API-Key` forwarding/omission, strict `BillingStatus` response validation, and `401` mapping without key leakage.
+- `web/e2e/console.spec.ts`: Pro/active lookup forwards the in-memory key and persists nothing; `401` guidance; no horizontal overflow on desktop and mobile.
+
+**Verification evidence:**
+
+| Check | Working directory | Command | Result |
+| --- | --- | --- | --- |
+| Gateway tests | `gateway/` | `go test -count=1 -v ./...` | Pass - 5 packages, 0 failures, exit 0 |
+| Go static analysis | `gateway/` | `go vet ./...` | Pass - exit 0, no output |
+| SDK tests | `sdk/` | `pnpm test` | Pass - 29 tests |
+| Workspace typecheck | repository root | `pnpm typecheck` | Pass |
+| Web production build | repository root | `pnpm build` | Pass |
+| Web E2E | `web/` | `pnpm test:e2e` | Pass - desktop and mobile projects |
+| Scope check | repository root | `git diff --name-only` | Only `gateway/`, `sdk/`, `web/`, `.env.example`, and this ledger changed; `engine/` untouched |
+| Diff hygiene | repository root | `git diff --check` | Pass - no whitespace errors |
+| Secret scan | repository root | review of changed files | No `X-API-Key`, `DATABASE_URL`, or `DODO_PAYMENTS_WEBHOOK_SECRET` values logged or persisted |
+
+**Security checks:**
+
+- `X-API-Key` and `account_id` remain in memory only; browser storage is asserted empty in E2E tests.
+- Gateway entitlement lookup errors are never echoed in HTTP responses; billing status responses expose only `account_id`, `plan`, and `status`.
+- No request logging was added for `X-API-Key`, `X-Account-ID`, `DATABASE_URL`, or `DODO_PAYMENTS_WEBHOOK_SECRET`.
+- UI renders plan/status via React text nodes only, with no `dangerouslySetInnerHTML`.
+
+**Known limitations / remaining (for next phase):**
+
+- **Local branch only:** `feat/sg-m012-1-entitlement-enforcement` is committed locally and has not been merged into `main` or pushed to `origin`.
+- **Pro limit scope:** Tier-aware rate limiting applies only to `POST /v1/simulate` and `POST /v1/decode-evaluate`; `/v1/billing/status` and webhook routes continue to use the default limiter.
+- **In-memory limiter state:** Limits remain per gateway process; multi-replica quota coordination is not implemented.
+- **No live Dodo/PostgreSQL verification:** Pro entitlement lookups are exercised with `MemoryStore` and a failing-store stub, not a live PostgreSQL/Dodo environment.
+- **UI plan lookup:** The console lookup requires manually entering an `account_id`; it does not auto-discover the account ID from checkout.
 
 ## Update protocol
 

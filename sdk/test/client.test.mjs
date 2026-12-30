@@ -747,3 +747,138 @@ test("client falls back to the local default gateway URL", () => {
     }
   }
 });
+
+
+test("billingStatus() encodes account_id, sends GET with X-API-Key, and returns BillingStatus", async () => {
+  const accountId = "acct /?&=+";
+  const expectedPath =
+    "/v1/billing/status?account_id=acct%20%2F%3F%26%3D%2B";
+  const payload = {
+    account_id: accountId,
+    plan: "pro",
+    status: "active",
+  };
+  let capturedUrl;
+  let capturedInit;
+  const client = new SolGuardClient({
+    baseUrl: "http://gateway.test:8080/",
+    apiKey: "  billing-api-key  ",
+    fetch: async (url, init) => {
+      capturedUrl = url;
+      capturedInit = init;
+      return jsonResponse(payload);
+    },
+  });
+
+  const result = await client.billingStatus(accountId);
+
+  assert.equal(capturedUrl, `http://gateway.test:8080${expectedPath}`);
+  assert.equal(capturedInit.method, "GET");
+  assert.equal(capturedInit.body, undefined);
+  assert.equal(capturedInit.headers.Accept, "application/json");
+  assert.equal(capturedInit.headers["X-API-Key"], "billing-api-key");
+  assert.equal(capturedInit.headers["Content-Type"], undefined);
+  assert.ok(capturedInit.signal instanceof AbortSignal);
+  assert.deepEqual(result, payload);
+});
+
+test("billingStatus() omits X-API-Key when apiKey is unset", async () => {
+  let capturedInit;
+  const client = new SolGuardClient({
+    baseUrl: "http://gateway.test:8080",
+    fetch: async (_url, init) => {
+      capturedInit = init;
+      return jsonResponse({
+        account_id: "acct_free",
+        plan: "free",
+        status: "cancelled",
+      });
+    },
+  });
+
+  const result = await client.billingStatus("acct_free");
+
+  assert.equal(capturedInit.method, "GET");
+  assert.equal(Object.hasOwn(capturedInit.headers, "X-API-Key"), false);
+  assert.deepEqual(result, {
+    account_id: "acct_free",
+    plan: "free",
+    status: "cancelled",
+  });
+});
+
+test("billingStatus() validates BillingStatus responses", async () => {
+  const validStatuses = [
+    { account_id: "acct_free", plan: "free", status: "active" },
+    { account_id: "acct_cancelled", plan: "pro", status: "cancelled" },
+  ];
+  for (const payload of validStatuses) {
+    const client = new SolGuardClient({
+      baseUrl: "http://gateway.test:8080",
+      fetch: async () => jsonResponse(payload),
+    });
+    assert.deepEqual(await client.billingStatus(payload.account_id), payload);
+  }
+
+  const invalidPayloads = [
+    null,
+    [],
+    { plan: "pro", status: "active" },
+    { account_id: 42, plan: "pro", status: "active" },
+    { account_id: "acct_bad_plan", plan: "enterprise", status: "active" },
+    { account_id: "acct_bad_status", plan: "pro", status: "past_due" },
+  ];
+  for (const payload of invalidPayloads) {
+    const client = new SolGuardClient({
+      baseUrl: "http://gateway.test:8080",
+      fetch: async () => jsonResponse(payload),
+    });
+    await assert.rejects(
+      () => client.billingStatus("acct_test"),
+      (error) => {
+        assert.ok(error instanceof SolGuardApiError);
+        assert.equal(error.status, 200);
+        assert.equal(error.code, "invalid_response");
+        assert.equal(
+          error.message,
+          "Gateway returned an invalid BillingStatus.",
+        );
+        return true;
+      },
+    );
+  }
+});
+
+test("billingStatus() maps 401 unauthorized responses without leaking the key", async () => {
+  const secret = "super-secret-billing-api-key";
+  let capturedInit;
+  const client = new SolGuardClient({
+    baseUrl: "http://gateway.test:8080",
+    apiKey: secret,
+    fetch: async (_url, init) => {
+      capturedInit = init;
+      return jsonResponse(
+        {
+          error: {
+            code: "unauthorized",
+            message: "Missing or invalid API key.",
+          },
+        },
+        401,
+      );
+    },
+  });
+
+  await assert.rejects(
+    () => client.billingStatus("acct_protected"),
+    (error) => {
+      assert.ok(error instanceof SolGuardApiError);
+      assert.equal(error.status, 401);
+      assert.equal(error.code, "unauthorized");
+      assert.equal(error.message, "Missing or invalid API key.");
+      assert.equal(error.message.includes(secret), false);
+      return true;
+    },
+  );
+  assert.equal(capturedInit.headers["X-API-Key"], secret);
+});

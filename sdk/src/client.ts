@@ -1,4 +1,5 @@
 import type {
+  BillingStatus,
   DecodeEvaluateRequest,
   EvaluateRequest,
   HealthResponse,
@@ -22,8 +23,9 @@ export interface SolGuardClientOptions {
   /** Optional fetch implementation, primarily useful for tests or custom runtimes. */
   fetch?: FetchLike | undefined;
   /**
-   * Optional gateway API key sent as X-API-Key on POST /v1/simulate and
-   * POST /v1/decode-evaluate (never on GET /health). Stored in memory only.
+   * Optional gateway API key sent as X-API-Key on POST /v1/simulate,
+   * POST /v1/decode-evaluate, and GET /v1/billing/status (never on GET /health).
+   * Stored in memory only.
    */
   apiKey?: string | undefined;
 }
@@ -212,6 +214,15 @@ function isHealthResponse(value: unknown): value is HealthResponse {
   return true;
 }
 
+function isBillingStatus(value: unknown): value is BillingStatus {
+  return (
+    isRecord(value) &&
+    typeof value.account_id === "string" &&
+    (value.plan === "free" || value.plan === "pro") &&
+    (value.status === "active" || value.status === "cancelled")
+  );
+}
+
 function isAbortError(error: unknown): boolean {
   return (
     typeof error === "object" &&
@@ -311,6 +322,24 @@ export class SolGuardClient {
     return this.postRiskReport("/v1/simulate", request);
   }
 
+  async billingStatus(accountId: string): Promise<BillingStatus> {
+    const path = `/v1/billing/status?account_id=${encodeURIComponent(accountId)}`;
+    const { status, payload } = await this.requestJson(
+      path,
+      "GET",
+      undefined,
+      true,
+    );
+    if (!isBillingStatus(payload)) {
+      throw new SolGuardApiError(
+        status,
+        "invalid_response",
+        "Gateway returned an invalid BillingStatus.",
+      );
+    }
+    return payload;
+  }
+
   async decodeEvaluate(request: DecodeEvaluateRequest): Promise<RiskReport> {
     // The engine requires allowlist on the wire even though it is optional in
     // the SDK request type; omit-equivalent defaults to an empty allowlist.
@@ -360,6 +389,7 @@ export class SolGuardClient {
     path: string,
     method: "GET" | "POST",
     body?: string,
+    includeAPIKey = method === "POST",
   ): Promise<JsonResponse> {
     const controller = new AbortController();
     let timedOut = false;
@@ -372,8 +402,9 @@ export class SolGuardClient {
     if (body !== undefined) {
       headers["Content-Type"] = "application/json";
     }
-    // GET /health stays unauthenticated; only POST endpoints receive the key.
-    if (method === "POST" && this.apiKey !== undefined) {
+    // GET /health stays unauthenticated; POST endpoints and billingStatus()
+    // receive the key when configured.
+    if (includeAPIKey && this.apiKey !== undefined) {
       headers["X-API-Key"] = this.apiKey;
     }
     const init: RequestInit = {

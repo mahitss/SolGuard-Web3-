@@ -7,6 +7,7 @@ export {
 export type { SolGuardClientOptions } from "./client.ts";
 export type {
   AuthorityType,
+  BillingStatus,
   ClosedAccount,
   CpiCall,
   DecodeEvaluateRequest,

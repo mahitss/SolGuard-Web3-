@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -1156,7 +1157,7 @@ func TestAPIKeyAuthAllowsCORSPreflightAndAdvertisesAPIKeyHeader(t *testing.T) {
 		t.Fatalf("preflight Access-Control-Allow-Origin = %q, want %q", got, allowedOrigin)
 	}
 	allowHeaders := response.Header.Get("Access-Control-Allow-Headers")
-	for _, header := range []string{"Content-Type", "X-API-Key"} {
+	for _, header := range []string{"Content-Type", "X-API-Key", "X-Account-ID"} {
 		if !strings.Contains(allowHeaders, header) {
 			t.Fatalf("Access-Control-Allow-Headers = %q, want %q", allowHeaders, header)
 		}
@@ -1476,8 +1477,8 @@ func TestCORSConfiguredOriginAndPreflight(t *testing.T) {
 	if got := preflightResponse.Header.Get("Access-Control-Allow-Methods"); !strings.Contains(got, http.MethodPost) {
 		t.Fatalf("Access-Control-Allow-Methods = %q, want POST", got)
 	}
-	if got := preflightResponse.Header.Get("Access-Control-Allow-Headers"); !strings.Contains(got, "Content-Type") {
-		t.Fatalf("Access-Control-Allow-Headers = %q, want Content-Type", got)
+	if got := preflightResponse.Header.Get("Access-Control-Allow-Headers"); !strings.Contains(got, "Content-Type") || !strings.Contains(got, "X-Account-ID") {
+		t.Fatalf("Access-Control-Allow-Headers = %q, want Content-Type and X-Account-ID", got)
 	}
 
 	evilPreflight, err := http.NewRequest(http.MethodOptions, gatewayServer.URL+"/v1/simulate", nil)
@@ -1907,4 +1908,253 @@ func TestBillingStatusUnavailableWithoutStore(t *testing.T) {
 	gatewayServer := newTestGatewayServer(t, gw)
 	response, responseBody := doJSONRequest(t, newTestHTTPClient(), http.MethodGet, gatewayServer.URL+"/v1/billing/status?account_id=acct_1", "", "")
 	assertErrorResponse(t, response, responseBody, http.StatusServiceUnavailable, "billing_store_unavailable")
+}
+
+type failingEntitlementStore struct{}
+
+func (failingEntitlementStore) RecordEvent(context.Context, string, string) (bool, error) {
+	return false, billing.ErrDatabaseUnavailable
+}
+
+func (failingEntitlementStore) UpsertEntitlement(context.Context, string, string, string) error {
+	return billing.ErrDatabaseUnavailable
+}
+
+func (failingEntitlementStore) GetEntitlement(context.Context, string) (billing.Entitlement, error) {
+	return billing.Entitlement{}, billing.ErrDatabaseUnavailable
+}
+
+func newTieredTestGateway(
+	t *testing.T,
+	engineURL string,
+	freeLimit int,
+	proLimit int,
+	store billing.Store,
+	allowedOrigin string,
+) *gateway {
+	t.Helper()
+	return newGateway(gatewayConfig{
+		Engine:        newTestEngineClient(t, engineURL),
+		Limiter:       ratelimit.New(freeLimit, time.Minute),
+		ProLimiter:    ratelimit.New(proLimit, time.Minute),
+		AllowedOrigin: allowedOrigin,
+		Billing:       billing.NewWithStore(testDodoWebhookSecret, store),
+		LogWriter:     io.Discard,
+	})
+}
+
+func doRequestWithAccount(
+	t *testing.T,
+	client *http.Client,
+	method, url, body, accountID string,
+) (*http.Response, []byte) {
+	t.Helper()
+	var reader io.Reader
+	if body != "" {
+		reader = strings.NewReader(body)
+	}
+	request, err := http.NewRequest(method, url, reader)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	if method == http.MethodPost {
+		request.Header.Set("Content-Type", "application/json")
+	}
+	if accountID != "" {
+		request.Header.Set(accountIDHeader, accountID)
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, url, err)
+	}
+	defer response.Body.Close()
+	responseBody, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatalf("read response body: %v", err)
+	}
+	return response, responseBody
+}
+
+func TestTierAwareRateLimitAllowsActiveProAccount(t *testing.T) {
+	routes := []struct {
+		name    string
+		path    string
+		payload string
+	}{
+		{name: "simulate", path: "/v1/simulate", payload: validJSONPayload},
+		{name: "decode-evaluate", path: "/v1/decode-evaluate", payload: validDecodePayload},
+	}
+
+	for _, route := range routes {
+		t.Run(route.name, func(t *testing.T) {
+			var engineHits atomic.Int64
+			mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				engineHits.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(cleanReport))
+			}))
+			defer mock.Close()
+
+			store := billing.NewMemoryStore()
+			if err := store.UpsertEntitlement(context.Background(), "acct_pro", billing.PlanPro, billing.StatusActive); err != nil {
+				t.Fatalf("UpsertEntitlement: %v", err)
+			}
+			gw := newTieredTestGateway(t, mock.URL, 1, 3, store, "")
+			gatewayServer := newTestGatewayServer(t, gw)
+			client := newTestHTTPClient()
+
+			for i := range 3 {
+				response, body := doRequestWithAccount(t, client, http.MethodPost, gatewayServer.URL+route.path, route.payload, "acct_pro")
+				if response.StatusCode != http.StatusOK {
+					t.Fatalf("pro request %d status = %d, want 200 (body=%s)", i+1, response.StatusCode, body)
+				}
+			}
+
+			response, body := doRequestWithAccount(t, client, http.MethodPost, gatewayServer.URL+route.path, route.payload, "acct_pro")
+			assertErrorResponse(t, response, body, http.StatusTooManyRequests, "rate_limited")
+			if engineHits.Load() != 3 {
+				t.Fatalf("engine hits = %d, want 3", engineHits.Load())
+			}
+		})
+	}
+}
+
+func TestTierAwareRateLimitFallsBackToDefaultLimiter(t *testing.T) {
+	routes := []struct {
+		name    string
+		path    string
+		payload string
+	}{
+		{name: "simulate", path: "/v1/simulate", payload: validJSONPayload},
+		{name: "decode-evaluate", path: "/v1/decode-evaluate", payload: validDecodePayload},
+	}
+
+	for _, route := range routes {
+		t.Run(route.name, func(t *testing.T) {
+			cases := []struct {
+				name      string
+				accountID string
+				store     billing.Store
+			}{
+				{
+					name:      "missing account header",
+					accountID: "",
+					store:     billing.NewMemoryStore(),
+				},
+				{
+					name:      "unknown account",
+					accountID: "acct_unknown",
+					store:     billing.NewMemoryStore(),
+				},
+				{
+					name:      "cancelled account",
+					accountID: "acct_cancelled",
+					store: func() billing.Store {
+						store := billing.NewMemoryStore()
+						_ = store.UpsertEntitlement(context.Background(), "acct_cancelled", billing.PlanFree, billing.StatusCancelled)
+						return store
+					}(),
+				},
+				{
+					name:      "store lookup error",
+					accountID: "acct_error",
+					store:     failingEntitlementStore{},
+				},
+			}
+
+			for _, tc := range cases {
+				t.Run(tc.name, func(t *testing.T) {
+					var engineHits atomic.Int64
+					mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+						engineHits.Add(1)
+						w.Header().Set("Content-Type", "application/json")
+						_, _ = w.Write([]byte(cleanReport))
+					}))
+					defer mock.Close()
+
+					gw := newTieredTestGateway(t, mock.URL, 1, 3, tc.store, "")
+					gatewayServer := newTestGatewayServer(t, gw)
+					client := newTestHTTPClient()
+
+					response, body := doRequestWithAccount(t, client, http.MethodPost, gatewayServer.URL+route.path, route.payload, tc.accountID)
+					if response.StatusCode != http.StatusOK {
+						t.Fatalf("first request status = %d, want 200 (body=%s)", response.StatusCode, body)
+					}
+					response, body = doRequestWithAccount(t, client, http.MethodPost, gatewayServer.URL+route.path, route.payload, tc.accountID)
+					assertErrorResponse(t, response, body, http.StatusTooManyRequests, "rate_limited")
+					if engineHits.Load() != 1 {
+						t.Fatalf("engine hits = %d, want 1", engineHits.Load())
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestLoadProRateLimit(t *testing.T) {
+	t.Run("default", func(t *testing.T) {
+		t.Setenv("PRO_RATE_LIMIT_REQUESTS", "")
+		limit, err := loadProRateLimit()
+		if err != nil {
+			t.Fatalf("loadProRateLimit() error: %v", err)
+		}
+		if limit != defaultProRateLimitRequests {
+			t.Fatalf("limit = %d, want %d", limit, defaultProRateLimitRequests)
+		}
+	})
+
+	t.Run("configured", func(t *testing.T) {
+		t.Setenv("PRO_RATE_LIMIT_REQUESTS", "450")
+		limit, err := loadProRateLimit()
+		if err != nil {
+			t.Fatalf("loadProRateLimit() error: %v", err)
+		}
+		if limit != 450 {
+			t.Fatalf("limit = %d, want 450", limit)
+		}
+	})
+
+	for _, raw := range []string{"0", "-1", "not-a-number"} {
+		t.Run("invalid "+raw, func(t *testing.T) {
+			t.Setenv("PRO_RATE_LIMIT_REQUESTS", raw)
+			if _, err := loadProRateLimit(); err == nil {
+				t.Fatal("loadProRateLimit() error = nil, want validation error")
+			}
+		})
+	}
+}
+
+func TestTieredCORSPreflightAdvertisesAccountHeader(t *testing.T) {
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(cleanReport))
+	}))
+	defer mock.Close()
+
+	const allowedOrigin = "https://app.example"
+	gw := newTieredTestGateway(t, mock.URL, 10, 30, billing.NewMemoryStore(), allowedOrigin)
+	gatewayServer := newTestGatewayServer(t, gw)
+	client := newTestHTTPClient()
+
+	preflight, err := http.NewRequest(http.MethodOptions, gatewayServer.URL+"/v1/simulate", nil)
+	if err != nil {
+		t.Fatalf("new preflight request: %v", err)
+	}
+	preflight.Header.Set("Origin", allowedOrigin)
+	preflight.Header.Set("Access-Control-Request-Method", http.MethodPost)
+	preflight.Header.Set("Access-Control-Request-Headers", "Content-Type, X-API-Key, X-Account-ID")
+	response, err := client.Do(preflight)
+	if err != nil {
+		t.Fatalf("preflight request: %v", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusNoContent {
+		t.Fatalf("preflight status = %d, want 204", response.StatusCode)
+	}
+	allowHeaders := response.Header.Get("Access-Control-Allow-Headers")
+	for _, header := range []string{"Content-Type", "X-API-Key", "X-Account-ID"} {
+		if !strings.Contains(allowHeaders, header) {
+			t.Fatalf("Access-Control-Allow-Headers = %q, want %q", allowHeaders, header)
+		}
+	}
 }

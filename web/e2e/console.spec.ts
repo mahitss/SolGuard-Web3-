@@ -6,6 +6,7 @@ type HealthMode = "ok" | "engine-unavailable" | "network-error";
 interface RecordedRequest {
   method: string;
   path: string;
+  url: string;
   headers: Record<string, string>;
   body: Record<string, unknown> | null;
 }
@@ -13,6 +14,7 @@ interface RecordedRequest {
 interface RouteHarness {
   requests: RecordedRequest[];
   healthMode: { value: HealthMode };
+  billingStatusMode: { value: "lookup" | "unauthorized" };
 }
 
 interface RiskFindingWire {
@@ -48,7 +50,7 @@ interface RiskReportWire {
 const CORS_HEADERS: Record<string, string> = {
   "access-control-allow-origin": "*",
   "access-control-allow-methods": "GET,POST,OPTIONS",
-  "access-control-allow-headers": "Content-Type, X-API-Key",
+  "access-control-allow-headers": "Content-Type, X-API-Key, X-Account-ID",
 };
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -214,21 +216,43 @@ async function installGatewayRoutes(page: Page): Promise<RouteHarness> {
   const harness: RouteHarness = {
     requests: [],
     healthMode: { value: "ok" },
+    billingStatusMode: { value: "lookup" },
   };
 
   const handle = async (route: Route): Promise<void> => {
     const request = route.request();
     const method = request.method();
-    const path = new URL(request.url()).pathname;
+    const requestUrl = new URL(request.url());
+    const path = requestUrl.pathname;
     harness.requests.push({
       method,
       path,
+      url: request.url(),
       headers: request.headers(),
       body: parseBody(request),
     });
 
     if (method === "OPTIONS") {
       await route.fulfill({ status: 204, headers: CORS_HEADERS });
+      return;
+    }
+
+    if (path === "/v1/billing/status") {
+      if (harness.billingStatusMode.value === "unauthorized") {
+        await fulfillJson(route, 401, {
+          error: {
+            code: "unauthorized",
+            message: "Missing or invalid API key.",
+          },
+        });
+        return;
+      }
+      const accountId = requestUrl.searchParams.get("account_id") ?? "";
+      await fulfillJson(route, 200, {
+        account_id: accountId,
+        plan: accountId === "acct_pro_e2e" ? "pro" : "free",
+        status: "active",
+      });
       return;
     }
 
@@ -275,6 +299,7 @@ async function installGatewayRoutes(page: Page): Promise<RouteHarness> {
   await page.route("**/health", handle);
   await page.route("**/v1/simulate", handle);
   await page.route("**/v1/decode-evaluate", handle);
+  await page.route("**/v1/billing/status**", handle);
 
   return harness;
 }
@@ -305,6 +330,27 @@ async function readStorage(page: Page): Promise<{
       (key) => [key, sessionStorage.getItem(key) ?? ""] as [string, string],
     ),
   }));
+}
+
+async function expectNoHorizontalOverflow(
+  page: Page,
+  section: ReturnType<Page["getByTestId"]>,
+): Promise<void> {
+  const viewport = page.viewportSize();
+  expect(viewport).not.toBeNull();
+  const box = await section.boundingBox();
+  expect(box).not.toBeNull();
+  if (box && viewport) {
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
+  }
+  const metrics = await page.evaluate(() => ({
+    docScrollWidth: document.documentElement.scrollWidth,
+    docClientWidth: document.documentElement.clientWidth,
+    bodyScrollWidth: document.body.scrollWidth,
+  }));
+  expect(metrics.docScrollWidth).toBeLessThanOrEqual(metrics.docClientWidth);
+  expect(metrics.bodyScrollWidth).toBeLessThanOrEqual(metrics.docClientWidth);
 }
 
 test("health bar reports ok, unavailable, and offline states accurately", async ({
@@ -633,6 +679,13 @@ test("plans and billing section renders test mode tiers without overflow", async
   await expect(section.getByText("Higher gateway rate limits")).toBeVisible();
   await expect(section.getByText("Priority RPC enrichment")).toBeVisible();
   await expect(section.getByText("API key SLA")).toBeVisible();
+  await expect(
+    section.getByRole("heading", { name: "Check Plan Status" }),
+  ).toBeVisible();
+  await expect(section.locator("#billing-account-id")).toBeVisible();
+  await expect(
+    section.getByRole("button", { name: "Check Plan Status" }),
+  ).toBeVisible();
 
   const configuredCheckout = process.env.NEXT_PUBLIC_DODO_CHECKOUT_URL?.trim();
   if (configuredCheckout) {
@@ -677,6 +730,81 @@ test("plans and billing section renders test mode tiers without overflow", async
   }));
   expect(metrics.docScrollWidth).toBeLessThanOrEqual(metrics.docClientWidth);
   expect(metrics.bodyScrollWidth).toBeLessThanOrEqual(metrics.docClientWidth);
+});
+
+test("check plan status renders Pro active and forwards the in-memory API key", async ({
+  page,
+}) => {
+  const harness = await installGatewayRoutes(page);
+  await page.goto("/");
+  await expect(statusBadge(page, "Gateway")).toContainText("ok");
+
+  const section = page.getByTestId("plans-billing");
+  const apiKey = "pro-lookup-in-memory-key";
+  const accountId = "acct_pro_e2e";
+  await page.locator("#api-key").fill(apiKey);
+  await section.locator("#billing-account-id").fill(accountId);
+  await section.getByRole("button", { name: "Check Plan Status" }).click();
+
+  await expect(section.getByTestId("billing-status-result")).toBeVisible();
+  await expect(section.getByTestId("billing-plan-badge")).toHaveText("Pro");
+  await expect(section.getByTestId("billing-status-badge")).toHaveText(
+    "active",
+  );
+
+  const lookups = harness.requests.filter(
+    (request) => request.path === "/v1/billing/status",
+  );
+  expect(lookups).toHaveLength(1);
+  expect(lookups[0]?.method).toBe("GET");
+  expect(lookups[0]?.url).toContain(
+    "/v1/billing/status?account_id=acct_pro_e2e",
+  );
+  expect(lookups[0]?.headers["x-api-key"]).toBe(apiKey);
+
+  const storage = await readStorage(page);
+  expect(storage.local).toEqual([]);
+  expect(storage.session).toEqual([]);
+  expect(JSON.stringify(storage)).not.toContain(apiKey);
+  expect(JSON.stringify(storage)).not.toContain(accountId);
+
+  await expectNoHorizontalOverflow(page, section);
+});
+
+test("check plan status shows 401 guidance without overflow", async ({
+  page,
+}) => {
+  const harness = await installGatewayRoutes(page);
+  harness.billingStatusMode.value = "unauthorized";
+  await page.goto("/");
+  await expect(statusBadge(page, "Gateway")).toContainText("ok");
+
+  const section = page.getByTestId("plans-billing");
+  const apiKey = "invalid-in-memory-key";
+  const accountId = "acct_protected_e2e";
+  await page.locator("#api-key").fill(apiKey);
+  await section.locator("#billing-account-id").fill(accountId);
+  await section.getByRole("button", { name: "Check Plan Status" }).click();
+
+  const alert = section.getByRole("alert");
+  await expect(alert).toBeVisible();
+  await expect(alert).toContainText("401");
+  await expect(alert).toContainText(/API key/i);
+  await expect(section.getByTestId("billing-status-result")).toHaveCount(0);
+
+  const lookups = harness.requests.filter(
+    (request) => request.path === "/v1/billing/status",
+  );
+  expect(lookups).toHaveLength(1);
+  expect(lookups[0]?.headers["x-api-key"]).toBe(apiKey);
+
+  const storage = await readStorage(page);
+  expect(storage.local).toEqual([]);
+  expect(storage.session).toEqual([]);
+  expect(JSON.stringify(storage)).not.toContain(apiKey);
+  expect(JSON.stringify(storage)).not.toContain(accountId);
+
+  await expectNoHorizontalOverflow(page, section);
 });
 
 test("primary layout has no horizontal overflow on desktop or mobile", async ({

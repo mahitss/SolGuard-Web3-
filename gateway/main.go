@@ -27,14 +27,18 @@ import (
 const (
 	serviceName = "solguard-gateway"
 
-	defaultPort          = "8080"
-	maxRequestBodyBytes  = 1 << 20
-	engineHealthTimeout  = 1 * time.Second
-	serverReadHeaderTime = 5 * time.Second
-	serverReadTime       = 10 * time.Second
-	serverWriteTime      = 15 * time.Second
-	serverIdleTime       = 60 * time.Second
-	serverMaxHeaderBytes = 16 << 10
+	defaultPort                 = "8080"
+	maxRequestBodyBytes         = 1 << 20
+	engineHealthTimeout         = 1 * time.Second
+	billingEntitlementTimeout   = 2 * time.Second
+	serverReadHeaderTime        = 5 * time.Second
+	serverReadTime              = 10 * time.Second
+	serverWriteTime             = 15 * time.Second
+	serverIdleTime              = 60 * time.Second
+	serverMaxHeaderBytes        = 16 << 10
+	accountIDHeader             = "X-Account-ID"
+	corsAllowedHeaders          = "Content-Type, X-API-Key, X-Account-ID"
+	defaultProRateLimitRequests = 300
 
 	fallbackErrorJSON = `{"error":{"code":"internal_error","message":"Failed to encode response."}}`
 )
@@ -57,6 +61,7 @@ type errorBody struct {
 type gatewayConfig struct {
 	Engine        *engine.Client
 	Limiter       *ratelimit.Limiter
+	ProLimiter    *ratelimit.Limiter
 	AllowedOrigin string
 	Auth          *auth.Authenticator
 	Billing       *billing.Processor
@@ -66,6 +71,7 @@ type gatewayConfig struct {
 type gateway struct {
 	engine        *engine.Client
 	limiter       *ratelimit.Limiter
+	proLimiter    *ratelimit.Limiter
 	allowedOrigin string
 	auth          *auth.Authenticator
 	billing       *billing.Processor
@@ -78,6 +84,12 @@ func newGateway(cfg gatewayConfig) *gateway {
 	if limiter == nil {
 		limiter = ratelimit.New(ratelimit.DefaultLimit, ratelimit.DefaultWindow)
 	}
+	proLimiter := cfg.ProLimiter
+	if proLimiter == nil {
+		// Preserve existing single-limiter behavior when no separate Pro limiter
+		// is configured (for example in tests and embedded uses).
+		proLimiter = limiter
+	}
 	logWriter := cfg.LogWriter
 	if logWriter == nil {
 		logWriter = io.Discard
@@ -86,6 +98,7 @@ func newGateway(cfg gatewayConfig) *gateway {
 	return &gateway{
 		engine:        cfg.Engine,
 		limiter:       limiter,
+		proLimiter:    proLimiter,
 		allowedOrigin: strings.TrimSpace(cfg.AllowedOrigin),
 		auth:          cfg.Auth,
 		billing:       cfg.Billing,
@@ -173,7 +186,7 @@ func (g *gateway) handleEngineRoute(w http.ResponseWriter, r *http.Request, rout
 
 	if r.Method == http.MethodOptions && corsAllowed {
 		w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-API-Key")
+		w.Header().Set("Access-Control-Allow-Headers", corsAllowedHeaders)
 		w.Header().Set("Access-Control-Max-Age", "600")
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -185,7 +198,7 @@ func (g *gateway) handleEngineRoute(w http.ResponseWriter, r *http.Request, rout
 		return
 	}
 
-	decision := g.limiter.Allow(clientKey(r))
+	decision := g.rateLimiterForRequest(r).Allow(clientKey(r))
 	if !decision.Allowed {
 		retryAfter := int(math.Ceil(decision.RetryAfter.Seconds()))
 		if retryAfter < 1 {
@@ -320,7 +333,7 @@ func (g *gateway) handleBillingStatus(w http.ResponseWriter, r *http.Request) {
 	corsAllowed := g.applyCORS(w, r)
 	if r.Method == http.MethodOptions && corsAllowed {
 		w.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "X-API-Key")
+		w.Header().Set("Access-Control-Allow-Headers", corsAllowedHeaders)
 		w.Header().Set("Access-Control-Max-Age", "600")
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -510,6 +523,37 @@ func (g *gateway) applyCORS(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
+// rateLimiterForRequest selects the configured Pro limiter only when the
+// request carries an X-Account-ID whose stored entitlement is pro/active.
+// Missing headers, unknown/cancelled accounts, unconfigured stores, and lookup
+// errors all fall back to the default limiter.
+func (g *gateway) rateLimiterForRequest(r *http.Request) *ratelimit.Limiter {
+	if g == nil || g.limiter == nil {
+		return nil
+	}
+	if g.proLimiter == nil || g.proLimiter == g.limiter || g.billing == nil {
+		return g.limiter
+	}
+	accountID := strings.TrimSpace(r.Header.Get(accountIDHeader))
+	if accountID == "" || len(accountID) > maxBillingAccountIDLength {
+		return g.limiter
+	}
+	store := g.billing.Store()
+	if store == nil {
+		return g.limiter
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), billingEntitlementTimeout)
+	defer cancel()
+	entitlement, err := store.GetEntitlement(ctx, accountID)
+	if err != nil {
+		return g.limiter
+	}
+	if entitlement.Plan == billing.PlanPro && entitlement.Status == billing.StatusActive {
+		return g.proLimiter
+	}
+	return g.limiter
+}
+
 func clientKey(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err == nil && host != "" {
@@ -608,6 +652,18 @@ func loadRateLimitConfig() (int, time.Duration, error) {
 	return limit, window, nil
 }
 
+func loadProRateLimit() (int, error) {
+	limit := defaultProRateLimitRequests
+	if raw := strings.TrimSpace(os.Getenv("PRO_RATE_LIMIT_REQUESTS")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed <= 0 {
+			return 0, errors.New("invalid PRO_RATE_LIMIT_REQUESTS: expected a positive integer")
+		}
+		limit = parsed
+	}
+	return limit, nil
+}
+
 func main() {
 	port := strings.TrimSpace(os.Getenv("PORT"))
 	if port == "" {
@@ -620,6 +676,10 @@ func main() {
 	}
 
 	limit, window, err := loadRateLimitConfig()
+	if err != nil {
+		log.Fatalf("%s: %v", serviceName, err)
+	}
+	proLimit, err := loadProRateLimit()
 	if err != nil {
 		log.Fatalf("%s: %v", serviceName, err)
 	}
@@ -639,6 +699,7 @@ func main() {
 	gw := newGateway(gatewayConfig{
 		Engine:        engineClient,
 		Limiter:       ratelimit.New(limit, window),
+		ProLimiter:    ratelimit.New(proLimit, window),
 		AllowedOrigin: os.Getenv("ALLOWED_ORIGIN"),
 		Auth:          authenticator,
 		Billing:       billingProcessor,
