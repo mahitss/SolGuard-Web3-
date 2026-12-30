@@ -31,6 +31,7 @@ This ledger records milestone decisions, status, and verification evidence under
 | SG-M010.1 | Deactivated LUT Rejection, Token-2022 Sensitive-Action Rule, Optional Token Balance Diffs & UI | Complete (fast-forward merged into `main` at `1029f20`; pushed to `origin/main` as part of SG-M010.2 at `2478767`) |
 | SG-M010.2 | RPC-Derived SPL Token Balance Diffs | Complete (fast-forward merged into `main` at `2478767` and pushed to `origin/main`) |
 | SG-M011.1 | Merge SG-M010.2 + Dodo Payments Test-Mode Webhook (HMAC-SHA256, Idempotent In-Memory Events) & Pricing/Upgrade UI | Complete (fast-forward merged into `main` at `ac71d0c` and pushed to `origin/main`) |
+| SG-M011.2 | Durable Billing Store Abstraction, Optional PostgreSQL Persistence & Authenticated Entitlement Status | Complete (local branch `feat/sg-m011-2-billing-persistence`; not merged or pushed) |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 
@@ -1243,6 +1244,64 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 - **Hosted deployment:** No hosted URL smoke test or cloud deployment verification.
 - **Webhook surface:** Only the three core lifecycle event types are treated as processed; unknown events are acknowledged and recorded for dedupe without side effects.
 - **Branch state:** `feat/sg-m011-1-dodo-payments` was fast-forward merged into `main` at `ac71d0c` and pushed to `origin/main`.
+
+## SG-M011.2 - Durable Billing Store Abstraction, Optional PostgreSQL Persistence & Authenticated Entitlement Status
+
+**Status:** Complete (local feature branch `feat/sg-m011-2-billing-persistence`; not merged or pushed)
+
+**Date:** 2026-12-30
+
+**Base:** Branch created from `main` at `69e0175` (`docs(ledger): mark SG-M011.1 merged and pushed`), which contains SG-M011.1 (`ac71d0c`).
+
+**Scope:** `gateway/internal/billing/billing.go`, `gateway/internal/billing/billing_test.go`, `gateway/internal/billing/store.go` (new), `gateway/internal/billing/store_test.go` (new), `gateway/internal/billing/postgres.go` (new), `gateway/migrations/001_billing.sql` (new), `gateway/main.go`, `gateway/main_test.go`, `gateway/go.mod`, `gateway/go.sum` (new), `.env.example`, and `docs/ENGINEERING_LEDGER.md`. `engine/`, `sdk/`, and `web/` were not modified.
+
+**Driver / SQL adapter decision:** Uses Go standard-library `database/sql` with `github.com/lib/pq` v1.12.3 as the PostgreSQL driver (the only added Go module). All SQL is fixed, parameterized SQL using `$1`/`$2`/`$3` placeholders; there is no string concatenation or interpolation of values into SQL.
+
+**Delivered - store abstraction & schema:**
+
+- Added `billing.Store` interface with `RecordEvent(ctx, eventID, eventType) (isDuplicate bool, err error)`, `UpsertEntitlement(ctx, accountID, plan, status) error`, and `GetEntitlement(ctx, accountID) (Entitlement, error)`.
+- Added `gateway/migrations/001_billing.sql` defining `billing_events (event_id TEXT PRIMARY KEY, event_type TEXT NOT NULL, received_at TIMESTAMPTZ NOT NULL DEFAULT NOW())` and `entitlements (account_id TEXT PRIMARY KEY, plan TEXT NOT NULL CHECK (plan IN ('free', 'pro')), status TEXT NOT NULL CHECK (status IN ('active', 'cancelled')), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`.
+- Added `MemoryStore` as the default zero-config implementation. `RecordEvent` is mutex-protected and atomic under concurrency; lifecycle events with an account ID update event deduplication and entitlement state under the same lock. With `DATABASE_URL` unset or empty, all SG-M011.1 behavior and tests continue to work without a database.
+- Added `PostgresStore` selected only when `DATABASE_URL` is non-empty. `RecordEvent` uses `INSERT ... ON CONFLICT (event_id) DO NOTHING` and treats `RowsAffected == 0` as duplicate; lifecycle events use a single transaction to record the event and upsert the entitlement only when the event is new; reads use parameterized `SELECT`. Pool limits: 10 open, 5 idle, 30-minute connection lifetime.
+- `NewPostgresStore` validates only `postgres://`/`postgresql://` scheme and host, pings with a bounded timeout at startup, and returns sanitized sentinel errors (`ErrInvalidDatabaseURL`, `ErrDatabaseUnavailable`, `ErrStoreUnavailable`) that never include the connection string, credentials, or driver diagnostics. `main()` fails fast via `log.Fatalf` with only the sanitized sentinel error.
+
+**Delivered - lifecycle, webhook, and status endpoint:**
+
+- `payment.succeeded` and `subscription.active` upgrade the account entitlement to `pro`/`active`; `subscription.cancelled` downgrades to `free`/`cancelled`. Replayed event IDs return `duplicate` without modifying entitlement state; unknown event types remain `ignored` and do not update entitlements.
+- Webhook parsing now extracts only a minimal `account_id` (from top-level `account_id`, `data.account_id`, `data.metadata.account_id`, or `customer_id` fields) plus event ID/type. Customer email/name and other payment payload fields are never parsed, stored, or logged. Store failures return structured `503 billing_store_unavailable` without leaking database details.
+- Added read-only `GET /v1/billing/status?account_id=<id>`, returning only `account_id`, `plan`, and `status` (no timestamps or customer PII). Missing entitlements default to `free`/`active`. The route honors configured CORS, rate limiting, and optional `X-API-Key` authentication (`401 unauthorized` when `API_KEYS_SHA256` is configured and the key is missing/invalid), rejects non-GET methods with `405`, and returns `400 invalid_account_id` for missing/oversized IDs.
+- `.env.example` now documents the commented `DATABASE_URL` placeholder (PostgreSQL-compatible URL, migration requirement, fail-fast sanitized errors, never committed with real credentials).
+
+**Tests added:**
+
+- `gateway/internal/billing/store_test.go`: concurrent `RecordEvent` race asserting exactly one `isDuplicate == false`; atomic concurrent `RecordEventWithEntitlement`; entitlement upsert/read/downgrade and validation; unset/whitespace `DATABASE_URL` selecting `MemoryStore`; malformed, wrong-scheme, and unreachable `DATABASE_URL` returning sanitized errors with no credential/URL echo; `NewProcessorFromEnv` malformed-URL sanitization.
+- `gateway/internal/billing/billing_test.go`: full signed webhook lifecycle (`payment.succeeded` -> pro/active, `subscription.active` -> pro/active, `subscription.cancelled` -> free/cancelled, replay -> duplicate), unknown event ignored without entitlement change, and store error sanitization to `ErrStoreUnavailable`.
+- `gateway/main_test.go`: endpoint status lifecycle via signed webhooks, default `free`/`active` for unknown accounts, PII absence, API key auth and CORS preflight, missing-store `503`, and invalid method/account handling.
+
+**Verification evidence:**
+
+| Check | Working directory | Command | Result |
+| --- | --- | --- | --- |
+| Gateway tests | `gateway/` | `go test -count=1 -v ./...` | Pass - 5 packages, 95 top-level tests, 0 failures, exit 0 |
+| Go static analysis | `gateway/` | `go vet ./...` | Pass - exit 0, no output |
+| Scope check | repository root | `git diff --name-only` | Only `gateway/`, `.env.example`, and this ledger changed; `engine/`, `sdk/`, and `web/` untouched |
+| Diff hygiene | repository root | `git diff --check` | Pass - no whitespace errors |
+| Secret scan | repository root | review of changed files | No real database URLs, credentials, or Dodo secrets committed; `.env.example` uses commented placeholders only |
+
+**Security checks:**
+
+- `DATABASE_URL`, `DODO_PAYMENTS_WEBHOOK_SECRET`, and customer PII are never logged, echoed in errors, or returned by the status endpoint; tests assert credential/URL absence in sanitized errors and PII absence in status/webhook responses.
+- All SQL statements use placeholders only; no user-controlled value is concatenated into SQL.
+- Entitlement plan/status values are validated against the schema's allowed `free`/`pro` and `active`/`cancelled` constraints before storage; account ID and event lengths are bounded.
+- Zero-config local behavior remains unchanged: no database connection is attempted unless `DATABASE_URL` is set, and billing webhook behavior without the secret remains `503 billing_not_configured`.
+
+**Known limitations / remaining (for next phase):**
+
+- **No live PostgreSQL integration test:** `PostgresStore` paths are exercised through sanitized connection validation and SQL review; no live PostgreSQL server or container was started in this environment, and no `sqlmock`-style dependency was added.
+- **Migration execution:** `gateway/migrations/001_billing.sql` must be applied manually or by deployment tooling before setting `DATABASE_URL`; the gateway does not run migrations at startup.
+- **Entitlement enforcement:** Pro entitlements are persisted and queryable but not yet enforced by gateway rate limits, API quotas, or RPC priority.
+- **PII-derived account identifiers:** Account IDs come from webhook payload identifiers (`account_id`/`customer_id`); real Dodo payload field mapping should be confirmed against live test-mode deliveries.
+- **Branch state:** `feat/sg-m011-2-billing-persistence` is local only; it has not been merged into `main` or pushed to `origin`.
 
 ## Update protocol
 

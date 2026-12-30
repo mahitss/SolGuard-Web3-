@@ -1,11 +1,13 @@
 package billing
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -183,4 +185,137 @@ func TestParseEventRejectsNonObjectAndTrailingGarbage(t *testing.T) {
 			t.Errorf("ParseEvent(%q) error = %v, want ErrInvalidJSON", body, err)
 		}
 	}
+}
+
+func processSignedEvent(t *testing.T, processor *Processor, eventID, eventType, payload string) Outcome {
+	t.Helper()
+	body := []byte(`{"id":"` + eventID + `","type":"` + eventType + `"` + payload + `}`)
+	signature := hex.EncodeToString(signBody(testSecret, body))
+	outcome, err := processor.ProcessContext(context.Background(), body, signature, "")
+	if err != nil {
+		t.Fatalf("ProcessContext(%s) error: %v", eventType, err)
+	}
+	return outcome
+}
+
+func TestProcessorLifecycleEventsUpdateEntitlements(t *testing.T) {
+	store := NewMemoryStore()
+	processor := NewWithStore(testSecret, store)
+
+	// payment.succeeded upgrades to pro/active.
+	outcome := processSignedEvent(
+		t,
+		processor,
+		"evt_pay_1",
+		"payment.succeeded",
+		`,"data":{"account_id":"acct_pay","customer_email":"alice@example.com"}`,
+	)
+	if outcome.Status != "processed" {
+		t.Fatalf("payment.succeeded status = %q, want processed", outcome.Status)
+	}
+	entitlement, err := store.GetEntitlement(context.Background(), "acct_pay")
+	if err != nil {
+		t.Fatalf("GetEntitlement(acct_pay): %v", err)
+	}
+	if entitlement.Plan != PlanPro || entitlement.Status != StatusActive {
+		t.Fatalf("payment.succeeded entitlement = %+v, want pro/active", entitlement)
+	}
+
+	// subscription.active with metadata.account_id also upgrades to pro/active.
+	outcome = processSignedEvent(
+		t,
+		processor,
+		"evt_sub_active_1",
+		"subscription.active",
+		`,"data":{"metadata":{"account_id":"acct_meta"}}`,
+	)
+	if outcome.Status != "processed" {
+		t.Fatalf("subscription.active status = %q, want processed", outcome.Status)
+	}
+	entitlement, err = store.GetEntitlement(context.Background(), "acct_meta")
+	if err != nil {
+		t.Fatalf("GetEntitlement(acct_meta): %v", err)
+	}
+	if entitlement.Plan != PlanPro || entitlement.Status != StatusActive {
+		t.Fatalf("subscription.active entitlement = %+v, want pro/active", entitlement)
+	}
+
+	// subscription.cancelled downgrades to free/cancelled.
+	outcome = processSignedEvent(
+		t,
+		processor,
+		"evt_sub_cancel_1",
+		"subscription.cancelled",
+		`,"account_id":"acct_meta"`,
+	)
+	if outcome.Status != "processed" {
+		t.Fatalf("subscription.cancelled status = %q, want processed", outcome.Status)
+	}
+	entitlement, err = store.GetEntitlement(context.Background(), "acct_meta")
+	if err != nil {
+		t.Fatalf("GetEntitlement after cancel: %v", err)
+	}
+	if entitlement.Plan != PlanFree || entitlement.Status != StatusCancelled {
+		t.Fatalf("cancelled entitlement = %+v, want free/cancelled", entitlement)
+	}
+
+	// Replaying the cancellation event ID is idempotent and does not reprocess.
+	replay := processSignedEvent(
+		t,
+		processor,
+		"evt_sub_cancel_1",
+		"subscription.cancelled",
+		`,"account_id":"acct_meta"`,
+	)
+	if replay.Status != "duplicate" {
+		t.Fatalf("replayed cancellation status = %q, want duplicate", replay.Status)
+	}
+}
+
+func TestProcessorIgnoresUnknownEventWithoutUpdatingEntitlement(t *testing.T) {
+	store := NewMemoryStore()
+	processor := NewWithStore(testSecret, store)
+	outcome := processSignedEvent(
+		t,
+		processor,
+		"evt_unknown_1",
+		"customer.created",
+		`,"data":{"account_id":"acct_unknown"}`,
+	)
+	if outcome.Status != "ignored" {
+		t.Fatalf("unknown event status = %q, want ignored", outcome.Status)
+	}
+	if _, err := store.GetEntitlement(context.Background(), "acct_unknown"); !errors.Is(err, ErrEntitlementNotFound) {
+		t.Fatalf("unknown event entitlement error = %v, want ErrEntitlementNotFound", err)
+	}
+}
+
+func TestProcessorConvertsStoreErrorsToSanitizedSentinel(t *testing.T) {
+	store := &failingStore{err: errors.New("postgres://user:secret@host/db failed")}
+	processor := NewWithStore(testSecret, store)
+	body := []byte(`{"id":"evt_store_fail","type":"payment.succeeded","account_id":"acct_1"}`)
+	signature := hex.EncodeToString(signBody(testSecret, body))
+	_, err := processor.ProcessContext(context.Background(), body, signature, "")
+	if !errors.Is(err, ErrStoreUnavailable) {
+		t.Fatalf("ProcessContext error = %v, want ErrStoreUnavailable", err)
+	}
+	if strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "postgres://") {
+		t.Fatalf("ProcessContext leaked store error: %v", err)
+	}
+}
+
+type failingStore struct {
+	err error
+}
+
+func (s *failingStore) RecordEvent(context.Context, string, string) (bool, error) {
+	return false, s.err
+}
+
+func (s *failingStore) UpsertEntitlement(context.Context, string, string, string) error {
+	return s.err
+}
+
+func (s *failingStore) GetEntitlement(context.Context, string) (Entitlement, error) {
+	return Entitlement{}, s.err
 }

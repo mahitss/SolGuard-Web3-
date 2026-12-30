@@ -1789,3 +1789,122 @@ func TestDodoWebhookDoesNotLogSecretSignatureOrPayload(t *testing.T) {
 		}
 	}
 }
+
+func TestBillingStatusReflectsWebhookLifecycleAndDefaultsToFree(t *testing.T) {
+	gw := newDodoTestGateway(testDodoWebhookSecret, nil)
+	gatewayServer := newTestGatewayServer(t, gw)
+	client := newTestHTTPClient()
+
+	paymentBody := []byte(`{"id":"evt_status_pay","type":"payment.succeeded","data":{"account_id":"acct_status","customer_email":"private@example.com","customer_name":"Private Person"}}`)
+	paymentSig := signDodoBody(testDodoWebhookSecret, paymentBody)
+	response, responseBody := doDodoWebhookRequest(t, gatewayServer.URL, paymentBody, billing.SignatureHeader, paymentSig, "")
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("payment webhook status = %d, want 200 (body=%s)", response.StatusCode, responseBody)
+	}
+
+	statusURL := gatewayServer.URL + "/v1/billing/status?account_id=acct_status"
+	response, responseBody = doJSONRequest(t, client, http.MethodGet, statusURL, "", "")
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("billing status code = %d, want 200 (body=%s)", response.StatusCode, responseBody)
+	}
+	var entitlement billing.Entitlement
+	if err := json.Unmarshal(responseBody, &entitlement); err != nil {
+		t.Fatalf("decode billing status: %v (body=%s)", err, responseBody)
+	}
+	if entitlement.AccountID != "acct_status" || entitlement.Plan != billing.PlanPro || entitlement.Status != billing.StatusActive {
+		t.Fatalf("billing status = %+v, want acct_status pro/active", entitlement)
+	}
+	for _, forbidden := range []string{"private@example.com", "Private Person"} {
+		if strings.Contains(string(responseBody), forbidden) {
+			t.Fatalf("billing status leaked PII %q: %s", forbidden, responseBody)
+		}
+	}
+
+	cancelBody := []byte(`{"id":"evt_status_cancel","type":"subscription.cancelled","data":{"account_id":"acct_status"}}`)
+	cancelSig := signDodoBody(testDodoWebhookSecret, cancelBody)
+	response, responseBody = doDodoWebhookRequest(t, gatewayServer.URL, cancelBody, billing.SignatureHeader, cancelSig, "")
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("cancel webhook status = %d, want 200 (body=%s)", response.StatusCode, responseBody)
+	}
+	response, responseBody = doJSONRequest(t, client, http.MethodGet, statusURL, "", "")
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("billing status after cancel = %d, want 200 (body=%s)", response.StatusCode, responseBody)
+	}
+	if err := json.Unmarshal(responseBody, &entitlement); err != nil {
+		t.Fatalf("decode cancelled billing status: %v", err)
+	}
+	if entitlement.Plan != billing.PlanFree || entitlement.Status != billing.StatusCancelled {
+		t.Fatalf("cancelled billing status = %+v, want free/cancelled", entitlement)
+	}
+
+	unknownURL := gatewayServer.URL + "/v1/billing/status?account_id=acct_unknown"
+	response, responseBody = doJSONRequest(t, client, http.MethodGet, unknownURL, "", "")
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("unknown account status = %d, want 200 (body=%s)", response.StatusCode, responseBody)
+	}
+	if err := json.Unmarshal(responseBody, &entitlement); err != nil {
+		t.Fatalf("decode unknown billing status: %v", err)
+	}
+	if entitlement.AccountID != "acct_unknown" || entitlement.Plan != billing.PlanFree || entitlement.Status != billing.StatusActive {
+		t.Fatalf("unknown account status = %+v, want acct_unknown free/active", entitlement)
+	}
+
+	response, responseBody = doJSONRequest(t, client, http.MethodGet, gatewayServer.URL+"/v1/billing/status", "", "")
+	assertErrorResponse(t, response, responseBody, http.StatusBadRequest, "invalid_account_id")
+
+	response, responseBody = doJSONRequest(t, client, http.MethodPost, statusURL, "{}", "")
+	assertErrorResponse(t, response, responseBody, http.StatusMethodNotAllowed, "method_not_allowed")
+}
+
+func TestBillingStatusRequiresAPIKeyWhenAuthConfigured(t *testing.T) {
+	const apiKey = "valid-billing-status-key"
+	gw := newAuthGateway(t, "http://127.0.0.1:1", sha256Hex(apiKey), "https://app.example", nil)
+	gw.billing = billing.New(testDodoWebhookSecret)
+	gatewayServer := newTestGatewayServer(t, gw)
+	client := newTestHTTPClient()
+	statusURL := gatewayServer.URL + "/v1/billing/status?account_id=acct_auth"
+
+	response, responseBody := doJSONRequest(t, client, http.MethodGet, statusURL, "", "")
+	assertErrorResponse(t, response, responseBody, http.StatusUnauthorized, "unauthorized")
+
+	response, responseBody = doRequestWithKey(t, client, http.MethodGet, statusURL, "", "wrong-key", "", "")
+	assertErrorResponse(t, response, responseBody, http.StatusUnauthorized, "unauthorized")
+
+	response, responseBody = doRequestWithKey(t, client, http.MethodGet, statusURL, "", apiKey, "", "")
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("authorized billing status = %d, want 200 (body=%s)", response.StatusCode, responseBody)
+	}
+	var entitlement billing.Entitlement
+	if err := json.Unmarshal(responseBody, &entitlement); err != nil {
+		t.Fatalf("decode authorized billing status: %v", err)
+	}
+	if entitlement.Plan != billing.PlanFree || entitlement.Status != billing.StatusActive {
+		t.Fatalf("authorized billing status = %+v, want free/active", entitlement)
+	}
+
+	preflight, err := http.NewRequest(http.MethodOptions, statusURL, nil)
+	if err != nil {
+		t.Fatalf("new preflight request: %v", err)
+	}
+	preflight.Header.Set("Origin", "https://app.example")
+	preflight.Header.Set("Access-Control-Request-Method", http.MethodGet)
+	preflight.Header.Set("Access-Control-Request-Headers", "X-API-Key")
+	preflightResponse, err := client.Do(preflight)
+	if err != nil {
+		t.Fatalf("preflight request: %v", err)
+	}
+	defer preflightResponse.Body.Close()
+	if preflightResponse.StatusCode != http.StatusNoContent {
+		t.Fatalf("preflight status = %d, want 204", preflightResponse.StatusCode)
+	}
+	if got := preflightResponse.Header.Get("Access-Control-Allow-Methods"); !strings.Contains(got, http.MethodGet) {
+		t.Fatalf("preflight Allow-Methods = %q, want GET", got)
+	}
+}
+
+func TestBillingStatusUnavailableWithoutStore(t *testing.T) {
+	gw := newTestGateway("http://127.0.0.1:1", time.Second, nil, "")
+	gatewayServer := newTestGatewayServer(t, gw)
+	response, responseBody := doJSONRequest(t, newTestHTTPClient(), http.MethodGet, gatewayServer.URL+"/v1/billing/status?account_id=acct_1", "", "")
+	assertErrorResponse(t, response, responseBody, http.StatusServiceUnavailable, "billing_store_unavailable")
+}

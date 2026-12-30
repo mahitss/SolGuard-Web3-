@@ -107,6 +107,7 @@ func (g *gateway) routes() http.Handler {
 	mux.HandleFunc("/health", g.handleHealth)
 	mux.HandleFunc("/v1/simulate", g.handleSimulate)
 	mux.HandleFunc("/v1/decode-evaluate", g.handleDecodeEvaluate)
+	mux.HandleFunc("/v1/billing/status", g.handleBillingStatus)
 	mux.HandleFunc("/webhooks/dodo", g.handleDodoWebhook)
 	mux.HandleFunc("/", g.handleNotFound)
 	return g.withRequestLogging(mux)
@@ -291,7 +292,7 @@ func (g *gateway) handleDodoWebhook(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(signature) == "" {
 		signature = r.Header.Get(billing.AlternateSignatureHeader)
 	}
-	outcome, err := g.billing.Process(body, signature, r.Header.Get(billing.WebhookIDHeader))
+	outcome, err := g.billing.ProcessContext(r.Context(), body, signature, r.Header.Get(billing.WebhookIDHeader))
 	if err != nil {
 		switch {
 		case errors.Is(err, billing.ErrNotConfigured):
@@ -300,6 +301,8 @@ func (g *gateway) handleDodoWebhook(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusUnauthorized, "invalid_signature", "Invalid or missing webhook signature.")
 		case errors.Is(err, billing.ErrInvalidJSON):
 			writeError(w, http.StatusBadRequest, "invalid_json", "Webhook body must be a valid JSON event object.")
+		case errors.Is(err, billing.ErrStoreUnavailable):
+			writeError(w, http.StatusServiceUnavailable, "billing_store_unavailable", "Billing store is unavailable.")
 		default:
 			writeError(w, http.StatusBadRequest, "invalid_event", "Webhook event must include an id and type.")
 		}
@@ -307,6 +310,77 @@ func (g *gateway) handleDodoWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, outcome)
+}
+
+const maxBillingAccountIDLength = 256
+
+// handleBillingStatus returns a read-only entitlement status without exposing
+// customer PII. API key authentication and rate limiting apply when configured.
+func (g *gateway) handleBillingStatus(w http.ResponseWriter, r *http.Request) {
+	corsAllowed := g.applyCORS(w, r)
+	if r.Method == http.MethodOptions && corsAllowed {
+		w.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "X-API-Key")
+		w.Header().Set("Access-Control-Max-Age", "600")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "Only GET is supported for /v1/billing/status.")
+		return
+	}
+
+	decision := g.limiter.Allow(clientKey(r))
+	if !decision.Allowed {
+		retryAfter := int(math.Ceil(decision.RetryAfter.Seconds()))
+		if retryAfter < 1 {
+			retryAfter = 1
+		}
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+		writeError(w, http.StatusTooManyRequests, "rate_limited", "Too many requests; retry later.")
+		return
+	}
+
+	if g.auth.Enabled() && !g.auth.Authorize(r.Header.Get("X-API-Key")) {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "Missing or invalid API key.")
+		return
+	}
+
+	accountID := strings.TrimSpace(r.URL.Query().Get("account_id"))
+	if accountID == "" || len(accountID) > maxBillingAccountIDLength {
+		writeError(w, http.StatusBadRequest, "invalid_account_id", "Query parameter account_id is required and must be at most 256 characters.")
+		return
+	}
+
+	var store billing.Store
+	if g.billing != nil {
+		store = g.billing.Store()
+	}
+	if store == nil {
+		writeError(w, http.StatusServiceUnavailable, "billing_store_unavailable", "Billing store is unavailable.")
+		return
+	}
+
+	entitlement, err := store.GetEntitlement(r.Context(), accountID)
+	if err != nil {
+		switch {
+		case errors.Is(err, billing.ErrEntitlementNotFound):
+			entitlement = billing.Entitlement{
+				AccountID: accountID,
+				Plan:      billing.PlanFree,
+				Status:    billing.StatusActive,
+			}
+		case errors.Is(err, billing.ErrInvalidEntitlement):
+			writeError(w, http.StatusBadRequest, "invalid_account_id", "Query parameter account_id is invalid.")
+			return
+		default:
+			writeError(w, http.StatusServiceUnavailable, "billing_store_unavailable", "Billing store is unavailable.")
+			return
+		}
+	}
+
+	writeJSON(w, http.StatusOK, entitlement)
 }
 
 const (
@@ -555,12 +629,19 @@ func main() {
 		log.Fatalf("%s: %v", serviceName, err)
 	}
 
+	billingCtx, cancelBilling := context.WithTimeout(context.Background(), 5*time.Second)
+	billingProcessor, err := billing.NewProcessorFromEnv(billingCtx)
+	cancelBilling()
+	if err != nil {
+		log.Fatalf("%s: billing store configuration error: %v", serviceName, err)
+	}
+
 	gw := newGateway(gatewayConfig{
 		Engine:        engineClient,
 		Limiter:       ratelimit.New(limit, window),
 		AllowedOrigin: os.Getenv("ALLOWED_ORIGIN"),
 		Auth:          authenticator,
-		Billing:       billing.NewFromEnv(),
+		Billing:       billingProcessor,
 		LogWriter:     os.Stdout,
 	})
 	server := newHTTPServer(":"+port, gw.routes())

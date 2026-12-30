@@ -2,12 +2,15 @@
 //
 // Billing is strictly optional: when DODO_PAYMENTS_WEBHOOK_SECRET is unset or
 // empty, the gateway reports billing as unconfigured. Webhook signatures are
-// verified with constant-time HMAC-SHA256 comparison, and processed event IDs
-// are deduplicated in memory. No secrets or payment payloads are logged.
+// verified with constant-time HMAC-SHA256 comparison. Processed event IDs and
+// subscription entitlements are persisted through a Store (in-memory by
+// default, optional PostgreSQL-compatible storage via DATABASE_URL). No
+// secrets or payment payloads are logged.
 package billing
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -17,7 +20,6 @@ import (
 	"errors"
 	"os"
 	"strings"
-	"sync"
 )
 
 // EnvVar names the optional Dodo Payments webhook signing secret.
@@ -45,10 +47,12 @@ var (
 )
 
 // Event is the minimal verified webhook event shape needed for idempotent
-// in-memory processing. Full customer/payment payloads are never retained.
+// processing and entitlement updates. Full customer/payment payloads are never
+// retained.
 type Event struct {
-	ID   string
-	Type string
+	ID        string
+	Type      string
+	AccountID string
 }
 
 // Outcome describes the result of processing a verified webhook event.
@@ -58,31 +62,60 @@ type Outcome struct {
 	EventType string `json:"event_type"`
 }
 
-// Processor verifies webhook signatures and records processed event IDs in
-// memory. It is safe for concurrent use.
+// Processor verifies webhook signatures and records events and entitlements
+// through a Store. It is safe for concurrent use when the Store is.
 type Processor struct {
-	secret    string
-	mu        sync.Mutex
-	processed map[string]string
+	secret string
+	store  Store
 }
 
-// NewFromEnv builds a Processor from DODO_PAYMENTS_WEBHOOK_SECRET. An unset or
-// empty value produces an unconfigured Processor rather than an error so local
-// development works without billing credentials.
+// NewFromEnv builds an in-memory Processor from DODO_PAYMENTS_WEBHOOK_SECRET.
+// An unset or empty value produces an unconfigured Processor rather than an
+// error so local development works without billing credentials.
 func NewFromEnv() *Processor {
 	return New(os.Getenv(EnvVar))
 }
 
-// New builds a Processor with the provided webhook signing secret. A blank
-// secret disables processing and causes Configured to return false.
+// NewProcessorFromEnv opens the optional DATABASE_URL billing store and builds
+// a Processor from DODO_PAYMENTS_WEBHOOK_SECRET. Unset DATABASE_URL selects the
+// in-memory store; malformed or unreachable database configuration returns a
+// sanitized error for fail-fast startup.
+func NewProcessorFromEnv(ctx context.Context) (*Processor, error) {
+	store, err := OpenStoreFromEnv(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return NewWithStore(os.Getenv(EnvVar), store), nil
+}
+
+// New builds an in-memory Processor with the provided webhook signing secret.
+// A blank secret disables processing and causes Configured to return false.
 func New(secret string) *Processor {
+	return NewWithStore(secret, NewMemoryStore())
+}
+
+// NewWithStore builds a Processor with the provided signing secret and Store.
+// A nil Store falls back to a new MemoryStore.
+func NewWithStore(secret string, store Store) *Processor {
 	if strings.TrimSpace(secret) == "" {
 		secret = ""
 	}
-	return &Processor{
-		secret:    secret,
-		processed: make(map[string]string),
+	if store == nil {
+		store = NewMemoryStore()
 	}
+	return &Processor{
+		secret: secret,
+		store:  store,
+	}
+}
+
+// Store returns the processor's backing store, or nil for a nil/unwired
+// processor.
+func (p *Processor) Store() Store {
+	if p == nil {
+		return nil
+	}
+	return p.store
 }
 
 // Configured reports whether a webhook signing secret is configured.
@@ -182,16 +215,32 @@ func decodeSignature(candidate string) ([]byte, bool) {
 	return nil, false
 }
 
-type rawEvent struct {
-	ID           string `json:"id"`
-	EventID      string `json:"event_id"`
-	EventIDCamel string `json:"eventId"`
-	Type         string `json:"type"`
-	EventType    string `json:"event_type"`
+type rawEventMetadata struct {
+	AccountID  string `json:"account_id"`
+	CustomerID string `json:"customer_id"`
 }
 
-// ParseEvent extracts the minimal event ID and type from a verified webhook
-// JSON object. headerEventID is used as a fallback when the payload has no ID.
+type rawEventData struct {
+	AccountID  string           `json:"account_id"`
+	CustomerID string           `json:"customer_id"`
+	Metadata   rawEventMetadata `json:"metadata"`
+}
+
+type rawEvent struct {
+	ID           string       `json:"id"`
+	EventID      string       `json:"event_id"`
+	EventIDCamel string       `json:"eventId"`
+	Type         string       `json:"type"`
+	EventType    string       `json:"event_type"`
+	AccountID    string       `json:"account_id"`
+	CustomerID   string       `json:"customer_id"`
+	Data         rawEventData `json:"data"`
+}
+
+// ParseEvent extracts the minimal event ID, type, and optional account
+// identifier from a verified webhook JSON object. headerEventID is used as a
+// fallback when the payload has no ID. Customer PII such as email or name is
+// never parsed or retained.
 func ParseEvent(body []byte, headerEventID string) (Event, error) {
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 || trimmed[0] != '{' {
@@ -206,7 +255,18 @@ func ParseEvent(body []byte, headerEventID string) (Event, error) {
 	if id == "" || eventType == "" || len(id) > maxEventIDLength || len(eventType) > maxEventTypeLength {
 		return Event{}, ErrInvalidEvent
 	}
-	return Event{ID: id, Type: eventType}, nil
+	accountID := strings.TrimSpace(firstNonEmpty(
+		raw.AccountID,
+		raw.Data.AccountID,
+		raw.Data.Metadata.AccountID,
+		raw.CustomerID,
+		raw.Data.CustomerID,
+		raw.Data.Metadata.CustomerID,
+	))
+	if len(accountID) > maxAccountIDLength {
+		return Event{}, ErrInvalidEvent
+	}
+	return Event{ID: id, Type: eventType, AccountID: accountID}, nil
 }
 
 func firstNonEmpty(values ...string) string {
@@ -218,12 +278,18 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-// Process verifies the signature, parses the event, and applies in-memory
-// event-ID deduplication. Replayed event IDs return Status "duplicate" without
-// being processed again. Supported lifecycle events return "processed";
-// unknown event types are acknowledged with "ignored".
+// Process verifies and handles a webhook using a background context. Prefer
+// ProcessContext in HTTP handlers so store calls honor request cancellation.
 func (p *Processor) Process(body []byte, signature string, headerEventID string) (Outcome, error) {
-	if !p.Configured() {
+	return p.ProcessContext(context.Background(), body, signature, headerEventID)
+}
+
+// ProcessContext verifies the signature, parses the event, records its ID
+// through the Store, and applies lifecycle entitlement updates. Replayed event
+// IDs return Status "duplicate" without modifying entitlements. Supported
+// lifecycle events return "processed"; unknown event types return "ignored".
+func (p *Processor) ProcessContext(ctx context.Context, body []byte, signature string, headerEventID string) (Outcome, error) {
+	if p == nil || !p.Configured() {
 		return Outcome{}, ErrNotConfigured
 	}
 	if !p.Verify(body, signature) {
@@ -233,29 +299,84 @@ func (p *Processor) Process(body []byte, signature string, headerEventID string)
 	if err != nil {
 		return Outcome{}, err
 	}
+	if p.store == nil {
+		return Outcome{}, ErrStoreUnavailable
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.processed == nil {
-		p.processed = make(map[string]string)
+	plan, entitlementStatus, lifecycle := entitlementForEvent(event.Type)
+	if lifecycle && event.AccountID != "" {
+		if err := validateEntitlementFields(event.AccountID, plan, entitlementStatus); err != nil {
+			return Outcome{}, ErrInvalidEvent
+		}
+		if atomicStore, ok := p.store.(eventEntitlementStore); ok {
+			duplicate, err := atomicStore.RecordEventWithEntitlement(
+				ctx,
+				event.ID,
+				event.Type,
+				event.AccountID,
+				plan,
+				entitlementStatus,
+			)
+			if err != nil {
+				return Outcome{}, ErrStoreUnavailable
+			}
+			if duplicate {
+				return duplicateOutcome(event), nil
+			}
+			return Outcome{
+				Status:    "processed",
+				EventID:   event.ID,
+				EventType: event.Type,
+			}, nil
+		}
 	}
-	if _, exists := p.processed[event.ID]; exists {
-		return Outcome{
-			Status:    "duplicate",
-			EventID:   event.ID,
-			EventType: event.Type,
-		}, nil
+
+	duplicate, err := p.store.RecordEvent(ctx, event.ID, event.Type)
+	if err != nil {
+		return Outcome{}, ErrStoreUnavailable
 	}
-	p.processed[event.ID] = event.Type
+	if duplicate {
+		return duplicateOutcome(event), nil
+	}
 
 	status := "ignored"
-	switch event.Type {
-	case "payment.succeeded", "subscription.active", "subscription.cancelled":
+	if lifecycle {
 		status = "processed"
+		if event.AccountID != "" {
+			if err := p.store.UpsertEntitlement(ctx, event.AccountID, plan, entitlementStatus); err != nil {
+				return Outcome{}, ErrStoreUnavailable
+			}
+		}
 	}
 	return Outcome{
 		Status:    status,
 		EventID:   event.ID,
 		EventType: event.Type,
 	}, nil
+}
+
+func duplicateOutcome(event Event) Outcome {
+	return Outcome{
+		Status:    "duplicate",
+		EventID:   event.ID,
+		EventType: event.Type,
+	}
+}
+
+// entitlementForEvent maps supported lifecycle events to entitlement state.
+// payment.succeeded and subscription.active upgrade to Pro/active;
+// subscription.cancelled downgrades to Free and marks the entitlement
+// cancelled.
+func entitlementForEvent(eventType string) (plan, status string, ok bool) {
+	switch eventType {
+	case "payment.succeeded", "subscription.active":
+		return PlanPro, StatusActive, true
+	case "subscription.cancelled":
+		return PlanFree, StatusCancelled, true
+	default:
+		return "", "", false
+	}
 }
