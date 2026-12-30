@@ -32,7 +32,8 @@ This ledger records milestone decisions, status, and verification evidence under
 | SG-M010.2 | RPC-Derived SPL Token Balance Diffs | Complete (fast-forward merged into `main` at `2478767` and pushed to `origin/main`) |
 | SG-M011.1 | Merge SG-M010.2 + Dodo Payments Test-Mode Webhook (HMAC-SHA256, Idempotent In-Memory Events) & Pricing/Upgrade UI | Complete (fast-forward merged into `main` at `ac71d0c` and pushed to `origin/main`) |
 | SG-M011.2 | Durable Billing Store Abstraction, Optional PostgreSQL Persistence & Authenticated Entitlement Status | Complete (fast-forward merged into `main` at `1f6f4c1` and pushed to `origin/main`) |
-| SG-M012.1 | Tier-Aware Gateway Rate Limits, SDK `billingStatus()` & Live Console Plan Lookup | Complete locally on `feat/sg-m012-1-entitlement-enforcement` (not merged or pushed) |
+| SG-M012.1 | Tier-Aware Gateway Rate Limits, SDK `billingStatus()` & Live Console Plan Lookup | Complete (fast-forward merged into local `main` at `8990498`; not pushed) |
+| SG-M013.1 | Merge SG-M012.1 + Embedded Idempotent Billing Migration, Opt-In `AUTO_MIGRATE` & Build-Tagged PostgreSQL Integration Suite | Complete locally on `feat/sg-m013-1-postgres-migrations` (not merged or pushed) |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 
@@ -1306,7 +1307,7 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 
 ## SG-M012.1 - Tier-Aware Gateway Rate Limits, SDK `billingStatus()` & Live Console Plan Lookup
 
-**Status:** Complete locally on `feat/sg-m012-1-entitlement-enforcement` (not merged or pushed)
+**Status:** Complete (fast-forward merged into local `main` at `8990498`; not pushed)
 
 **Date:** 2026-12-30
 
@@ -1363,11 +1364,75 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 
 **Known limitations / remaining (for next phase):**
 
-- **Local branch only:** `feat/sg-m012-1-entitlement-enforcement` is committed locally and has not been merged into `main` or pushed to `origin`.
+- **Local branch state:** `feat/sg-m012-1-entitlement-enforcement` was fast-forward merged into local `main` at `8990498`; neither `main` nor the feature branch has been pushed to `origin` yet.
 - **Pro limit scope:** Tier-aware rate limiting applies only to `POST /v1/simulate` and `POST /v1/decode-evaluate`; `/v1/billing/status` and webhook routes continue to use the default limiter.
 - **In-memory limiter state:** Limits remain per gateway process; multi-replica quota coordination is not implemented.
 - **No live Dodo/PostgreSQL verification:** Pro entitlement lookups are exercised with `MemoryStore` and a failing-store stub, not a live PostgreSQL/Dodo environment.
 - **UI plan lookup:** The console lookup requires manually entering an `account_id`; it does not auto-discover the account ID from checkout.
+
+## SG-M013.1 - Merge SG-M012.1 + Embedded Idempotent Billing Migration, Opt-In `AUTO_MIGRATE` & Build-Tagged PostgreSQL Integration Suite
+
+**Status:** Complete locally on `feat/sg-m013-1-postgres-migrations` (not merged or pushed)
+
+**Date:** 2026-12-30
+
+**Base:** Fast-forward merged SG-M012.1 into local `main` at `8990498`, then created `feat/sg-m013-1-postgres-migrations` from that commit.
+
+**Scope:** `gateway/migrations/001_billing.sql`, `gateway/migrations/embed.go` (new), `gateway/internal/billing/migrate.go` (new), `gateway/internal/billing/migrate_test.go` (new), `gateway/internal/billing/postgres_integration_test.go` (new), `gateway/main.go`, `.env.example`, and `docs/ENGINEERING_LEDGER.md`. `engine/`, `sdk/`, and `web/` were not modified. No new Go modules, Rust crates, or npm packages were added.
+
+**Delivered - embedded idempotent migration:**
+
+- Added `gateway/migrations/embed.go` using `//go:embed 001_billing.sql` so the canonical migration from `gateway/migrations/001_billing.sql` is compiled into the gateway binary without duplicating SQL.
+- Confirmed both migration statements use `CREATE TABLE IF NOT EXISTS` (`billing_events`, `entitlements`).
+- Added `(*PostgresStore).Migrate(ctx)` in `gateway/internal/billing/migrate.go`: executes the embedded SQL inside a database transaction with a 10-second bounded timeout derived from the caller context. Database/driver errors map to sanitized sentinels (`ErrDatabaseUnavailable`, `ErrMigrationFailed`) and never echo `DATABASE_URL` or credentials.
+
+**Delivered - `AUTO_MIGRATE` startup behavior:**
+
+- Added strict `AUTO_MIGRATE` parsing via `billing.AutoMigrateEnabledFromEnv`: accepts `true`/`false`/`1`/`0` (case-insensitive, trimmed) or unset/empty; any other value returns `ErrInvalidAutoMigrate` and fails startup.
+- Default is disabled (`false`), preserving zero-impact behavior when `DATABASE_URL` is unset.
+- Gateway startup validates `AUTO_MIGRATE`, opens the configured store, and when enabled calls `billing.MigrateStore(ctx, processor.Store())`. With a `PostgresStore`, the embedded migration runs before serving requests and any failure aborts startup with a sanitized error. With `MemoryStore`/unset `DATABASE_URL`, it is a harmless no-op.
+
+**Delivered - build-tagged PostgreSQL integration suite:**
+
+- Added `gateway/internal/billing/postgres_integration_test.go` with `//go:build integration`; it skips cleanly when `TEST_DATABASE_URL` is unset and never logs/echoes that value.
+- Covers:
+  - Running `Migrate` twice succeeds idempotently.
+  - 16 concurrent `RecordEvent` calls for the same event ID yield exactly one `isDuplicate == false` and 15 duplicates.
+  - `RecordEventWithEntitlement` atomically writes `billing_events` and `entitlements`; replaying the same event ID with conflicting state returns duplicate and leaves the entitlement unchanged.
+  - `GetEntitlement` returns `ErrEntitlementNotFound` for unknown accounts (the status contract's fallback default is `free`/`active`) and reflects `pro`/`active` -> `free`/`cancelled` lifecycle transitions.
+- Uses unique test IDs and parameterized cleanup deletes for both tables.
+
+**Tests added:**
+
+- `gateway/internal/billing/migrate_test.go`: strict `AUTO_MIGRATE` parsing matrix, memory/nil store no-op, migrator invocation, sanitized failure handling, nil `PostgresStore` handling, and embedded SQL idempotency assertions.
+
+**Verification evidence:**
+
+| Check | Working directory | Command | Result |
+| --- | --- | --- | --- |
+| Gateway tests | `gateway/` | `go test -count=1 -v ./...` | Pass - 6 packages (including new `migrations` package), 0 failures, exit 0 |
+| Integration test compile | `gateway/` | `go test -tags=integration -c ./internal/billing` | Pass - `billing.test.exe` compiled and removed |
+| Integration tagged run | `gateway/` | `go test -tags=integration -v ./internal/billing` | Pass - integration tests compile and skip cleanly with `TEST_DATABASE_URL` unset; 0 failures |
+| Go static analysis | `gateway/` | `go vet ./...` | Pass - exit 0, no output |
+| Go static analysis with tag | `gateway/` | `go vet -tags=integration ./...` | Pass - exit 0, no output |
+| Scope check | repository root | `git diff --name-only` | Only `gateway/`, `.env.example`, and this ledger changed; `engine/`, `sdk/`, and `web/` untouched |
+| Diff hygiene | repository root | `git diff --check` | Pass - no whitespace errors |
+| Secret scan | repository root | review of changed files | No `DATABASE_URL`, `TEST_DATABASE_URL`, or Dodo secret values logged, echoed, or committed |
+
+**Security checks:**
+
+- `AUTO_MIGRATE` is validated strictly before migration execution; invalid values fail startup.
+- Migration SQL is embedded from the reviewed canonical file and uses only `CREATE TABLE IF NOT EXISTS` statements.
+- All migration/driver errors are replaced with sanitized sentinel errors; neither `DATABASE_URL` nor `TEST_DATABASE_URL` is logged or included in error text.
+- Integration test setup uses `TEST_DATABASE_URL` only through `NewPostgresStore`; skip/failure messages do not echo it. Cleanup queries use placeholders.
+
+**Known limitations / remaining (for SG-M013.2 / v0.2.0):**
+
+- **No live PostgreSQL execution in this environment:** `TEST_DATABASE_URL` was unset, so the integration suite compiled and skipped all four live-database tests. A real PostgreSQL instance/container must be provided in CI or staging to execute them.
+- **Single embedded migration:** Only `001_billing.sql` is embedded; future schema changes will need additional ordered/idempotent migration files and migration tracking before multi-step upgrades.
+- **Startup concurrency:** `AUTO_MIGRATE` runs once per gateway process at startup; concurrent replica startups rely on `CREATE TABLE IF NOT EXISTS`, and there is no advisory lock or schema version ledger yet.
+- **Cloud deployment validation:** Render/cloud first-boot `AUTO_MIGRATE=true` behavior, hosted PostgreSQL connectivity, and v0.2.0 release validation remain pending.
+- **Local branch state:** `feat/sg-m013-1-postgres-migrations` is committed locally only; it has not been merged into `main` or pushed to `origin`.
 
 ## Update protocol
 

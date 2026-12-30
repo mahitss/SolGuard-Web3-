@@ -683,6 +683,10 @@ func main() {
 	if err != nil {
 		log.Fatalf("%s: %v", serviceName, err)
 	}
+	autoMigrate, err := billing.AutoMigrateEnabledFromEnv()
+	if err != nil {
+		log.Fatalf("%s: %v", serviceName, err)
+	}
 
 	authenticator, err := auth.NewFromEnv()
 	if err != nil {
@@ -694,6 +698,11 @@ func main() {
 	cancelBilling()
 	if err != nil {
 		log.Fatalf("%s: billing store configuration error: %v", serviceName, err)
+	}
+	if autoMigrate {
+		if err := billing.MigrateStore(context.Background(), billingProcessor.Store()); err != nil {
+			log.Fatalf("%s: billing database migration error: %v", serviceName, err)
+		}
 	}
 
 	gw := newGateway(gatewayConfig{

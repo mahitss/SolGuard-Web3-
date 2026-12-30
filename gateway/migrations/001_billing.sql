@@ -1,5 +1,6 @@
 -- SG-M011.2: optional PostgreSQL-compatible billing persistence.
--- Run this migration before configuring DATABASE_URL for the gateway.
+-- Embedded into the gateway binary and applied idempotently at startup when
+-- AUTO_MIGRATE=true and DATABASE_URL is set, or run manually before startup.
 
 CREATE TABLE IF NOT EXISTS billing_events (
     event_id TEXT PRIMARY KEY,
