@@ -27,7 +27,7 @@ This ledger records milestone decisions, status, and verification evidence under
 | SG-M008.1 | Merge SG-M007.2 + Token-2022 / Deep Threat Rules & RPC Inner-CPI Extraction | Complete (fast-forward merged into local `main` at `0105577`) |
 | SG-M008.2 | Merge SG-M008.1 + Additive RiskReport Telemetry & Balance Diff / CPI Inspector UI | Complete (fast-forward merged into local `main` at `4be27e2`) |
 | SG-M009.1 | Merge SG-M008.2 + v0 Address Lookup Table Resolution via RPC (`getMultipleAccounts`) | Complete (fast-forward merged into `main` at `b029402` and pushed) |
-| SG-M009.2 | Merge SG-M009.1 + LUT Account Type Validation & Playwright Browser E2E Suite | Complete (committed on `feat/sg-m009-2-lut-and-e2e`, not merged, not pushed) |
+| SG-M009.2 | Merge SG-M009.1 + LUT Account Type Validation & Playwright Browser E2E Suite | Complete (fast-forward merged into `main` at `564cafd` and pushed) |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 
@@ -1004,11 +1004,11 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 
 ## SG-M009.2 — Merge SG-M009.1 + LUT Account Type Validation & Playwright Browser E2E Suite
 
-**Status:** Complete (committed on `feat/sg-m009-2-lut-and-e2e`, not merged, not pushed)
+**Status:** Complete (fast-forward merged into `main` at `564cafd` and pushed)
 
 **Date:** 2026-12-30
 
-**Branch:** `feat/sg-m009-2-lut-and-e2e` created from local `main` at `cb9d764` (which contains SG-M009.1 `b029402`). Not merged to `main`; not pushed to `origin`.
+**Branch:** `feat/sg-m009-2-lut-and-e2e` created from local `main` at `cb9d764` (which contains SG-M009.1 `b029402`); fast-forward merged into `main` at `564cafd` and pushed to `origin`.
 
 **Scope:** `engine/src/decoder.rs`, `engine/src/lib.rs`, `engine/tests/decoder.rs`, `web/components/Playground.tsx`, `web/package.json`, `web/playwright.config.ts`, `web/e2e/console.spec.ts`, `pnpm-lock.yaml`, `.gitignore`, and `docs/ENGINEERING_LEDGER.md`. `gateway/` and `sdk/` were not modified. No new external Rust crates were added.
 
@@ -1054,7 +1054,7 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 - **LUT header semantics:** account type discriminator is now validated, but deactivation slot and authority fields are still skipped; deactivated lookup tables are not rejected separately.
 - **Build prerequisite:** `pnpm build` must run before `pnpm test:e2e` because the Playwright `webServer` starts the production Next.js server.
 - Existing outstanding items: gateway in-memory rate limiting, distributed observability/metrics/tracing, and Dodo Payments test-mode / hosted URL verification.
-- Branch committed locally only (`feat/sg-m009-2-lut-and-e2e`); not merged to `main` and not pushed to `origin`.
+- Branch merged into `main` at `564cafd` and pushed to `origin`.
 
 ## Update protocol
 
