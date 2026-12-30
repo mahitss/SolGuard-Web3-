@@ -34,7 +34,7 @@ This ledger records milestone decisions, status, and verification evidence under
 | SG-M011.2 | Durable Billing Store Abstraction, Optional PostgreSQL Persistence & Authenticated Entitlement Status | Complete (fast-forward merged into `main` at `1f6f4c1` and pushed to `origin/main`) |
 | SG-M012.1 | Tier-Aware Gateway Rate Limits, SDK `billingStatus()` & Live Console Plan Lookup | Complete (fast-forward merged into `main` at `8990498` and pushed to `origin/main`) |
 | SG-M013.1 | Merge SG-M012.1 + Embedded Idempotent Billing Migration, Opt-In `AUTO_MIGRATE` & Build-Tagged PostgreSQL Integration Suite | Complete (fast-forward merged into `main` at `1296e68` and pushed to `origin/main`) |
-| SG-M013.2 | Merge SG-M013.1 + PostgreSQL Advisory Lock & `schema_migrations` Ledger + GitHub Actions CI with Live Postgres | Complete locally on `feat/sg-m013-2-migrations-and-ci` (not merged or pushed) |
+| SG-M013.2 | Merge SG-M013.1 + PostgreSQL Advisory Lock & `schema_migrations` Ledger + GitHub Actions CI with Live Postgres | Complete (fast-forward merged into `main` at `9824edc` and pushed to `origin/main`) |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 
@@ -1437,7 +1437,7 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 
 ## SG-M013.2 - Merge SG-M013.1 + PostgreSQL Advisory Lock & `schema_migrations` Ledger + GitHub Actions CI with Live Postgres
 
-**Status:** Complete locally on `feat/sg-m013-2-migrations-and-ci` (not merged or pushed)
+**Status:** Complete (fast-forward merged into `main` at `9824edc` and pushed to `origin/main`)
 
 **Date:** 2026-12-31
 
@@ -1499,10 +1499,10 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 
 **Known limitations / remaining (for SG-M013.3 / v0.2.0):**
 
-- **Cloud deployment validation:** Render/cloud first-boot `AUTO_MIGRATE=true` behavior with managed PostgreSQL, service networking, and hosted CI workflow execution remain unverified until pushed and run on GitHub Actions.
+- **Cloud deployment validation:** Render/cloud first-boot `AUTO_MIGRATE=true` behavior with managed PostgreSQL, service networking, and hosted GitHub Actions CI workflow execution remain unverified.
 - **Single embedded migration:** `billingMigrations` currently contains only `001_billing`; future schema changes must append ordered version entries and corresponding embedded SQL files.
 - **Migration timeout:** The migration transaction remains bounded at 10 seconds; a future long-running migration may need a configurable timeout.
-- **Local branch state:** `feat/sg-m013-2-migrations-and-ci` is committed locally only; it has not been merged into `main` or pushed to `origin`.
+- **Branch state:** `feat/sg-m013-2-migrations-and-ci` was fast-forward merged into `main` at `9824edc`, and `main` was pushed to `origin/main`.
 
 ## Update protocol
 
