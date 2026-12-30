@@ -1059,7 +1059,7 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 
 ## SG-M010.1 — Deactivated LUT Rejection, Token-2022 Sensitive-Action Rule, Optional Token Balance Diffs & UI
 
-**Status:** Complete (committed locally on `feat/sg-m010-1-token-diffs-and-lut` at `1029f20`; fast-forward merged into local `main` at `1029f20`; not pushed)
+**Status:** Complete (committed locally on `feat/sg-m010-1-token-diffs-and-lut` at `1029f20`; fast-forward merged into `main` at `1029f20`; pushed to `origin/main` as part of SG-M010.2 at `2478767`)
 
 **Date:** 2026-12-30
 
@@ -1113,12 +1113,12 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 - **Token-2022 extension state:** the decoder recognizes standard SPL instruction tags under Token-2022, but extension-specific account state (transfer hooks, permanent delegates, transfer fees, default-frozen state) is not parsed; the rule surfaces a generic Caution signal for sensitive non-allowlisted actions instead.
 - **LUT header semantics:** deactivation slot is now rejected, but the lookup table authority field (bytes `12..44`) is still not validated.
 - **Live RPC:** no live Devnet/Mainnet RPC smoke test; engine RPC tests use local mock servers.
-- **Branch state:** `feat/sg-m010-1-token-diffs-and-lut` was committed locally at `1029f20` and later fast-forward merged into local `main` at `1029f20` for SG-M010.2; it has not been pushed (`origin/main` remained at `abdd149`).
+- **Branch state:** `feat/sg-m010-1-token-diffs-and-lut` was committed locally at `1029f20`, then fast-forward merged into `main` at `1029f20` for SG-M010.2 and pushed to `origin/main` at `2478767`.
 - Existing outstanding items remain: gateway in-memory rate limiting, distributed observability/metrics/tracing, and Dodo Payments test-mode / hosted URL verification.
 
 ## SG-M010.2 - RPC-Derived SPL Token Balance Diffs
 
-**Status:** Complete locally on branch `feat/sg-m010-2-rpc-token-diffs` (committed locally; not merged or pushed)
+**Status:** Complete (committed on `feat/sg-m010-2-rpc-token-diffs`; fast-forward merged into `main` at `2478767` and pushed to `origin/main`)
 
 **Date:** 2026-12-30
 
@@ -1171,7 +1171,7 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 - **Discovery coverage:** candidates come from owner queries and decoded instruction references (destination, spender, authority target, closed-account destination). A token account not owned by the signer and not surfaced in those decoded fields (for example a non-signer source token account not represented in `InstructionSummary`) is not inspected.
 - **Cap behavior:** at most 32 candidate token accounts are inspected per simulation; additional accounts are silently skipped. `getTokenAccountsByOwner` results beyond the cap for the first program can crowd out Token-2022 candidates.
 - **Best-effort token enrichment:** token discovery or pre-account fetch failures yield empty token diffs without failing simulation; only SOL `getBalance` and `simulateTransaction` remain fatal. Token-2022 extension state (transfer fees/hooks/permanent delegate) beyond the base account layout is not parsed.
-- **Branch state:** `feat/sg-m010-2-rpc-token-diffs` is committed locally only per instruction; it is not merged into `main` and not pushed.
+- **Branch state:** `feat/sg-m010-2-rpc-token-diffs` was fast-forward merged into `main` at `2478767` and pushed to `origin/main`.
 - Existing outstanding items remain: gateway in-memory rate limiting, distributed observability/metrics/tracing, and Dodo Payments test-mode / hosted URL verification.
 
 ## Update protocol
