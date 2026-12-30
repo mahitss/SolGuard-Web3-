@@ -37,7 +37,7 @@ This ledger records milestone decisions, status, and verification evidence under
 | SG-M013.2 | Merge SG-M013.1 + PostgreSQL Advisory Lock & `schema_migrations` Ledger + GitHub Actions CI with Live Postgres | Complete (fast-forward merged into `main` at `9824edc` and pushed to `origin/main`) |
 | SG-M014.1 | Zero-Dependency Prometheus `/metrics` Endpoint & Optional `METRICS_AUTH_TOKEN` | Complete (fast-forward merged into `main` at `aa0534d` and pushed to `origin/main`) |
 | SG-M015.1 | Merge SG-M014.1 + Release Hygiene, v0.2.0-rc1 Manifest Sync & Smoke-Test Harness | Complete (fast-forward merged into `main` at `652e157`) |
-| SG-M015.2 | POSIX Smoke Script (`scripts/smoke.sh`) & CI Smoke Gate | Complete (local commit on `feat/sg-m015-2-ci-smoke-gate`; pending merge/push) |
+| SG-M015.2 | POSIX Smoke Script (`scripts/smoke.sh`) & CI Smoke Gate | Complete (fast-forward merged into `main` at `f7b5a19` and pushed to `origin/main`) |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 
@@ -1629,7 +1629,7 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 
 ## SG-M015.2 - POSIX Smoke Script (`scripts/smoke.sh`) & CI Smoke Gate
 
-**Status:** Complete (local commit on `feat/sg-m015-2-ci-smoke-gate`; pending merge/push)
+**Status:** Complete (fast-forward merged into `main` at `f7b5a19` and pushed to `origin/main`)
 
 **Date:** 2026-12-31
 
@@ -1682,7 +1682,7 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 **Known limitations / remaining:**
 
 - `v0.2.0-rc1` has not been tagged; SG-M015.2 remains local on `feat/sg-m015-2-ci-smoke-gate`.
-- CI smoke job is not yet executed on GitHub Actions (hosted CI evidence pending merge/push).
+- CI smoke job is not yet executed on GitHub Actions (hosted CI evidence pending workflow run on pushed `main`).
 - Live Render/Vercel deployment smoke testing and Devnet/Mainnet RPC smoke testing remain pending.
 
 ## Update protocol
