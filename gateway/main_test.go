@@ -19,6 +19,7 @@ import (
 	"github.com/mahitss/solguard/gateway/internal/auth"
 	"github.com/mahitss/solguard/gateway/internal/billing"
 	"github.com/mahitss/solguard/gateway/internal/engine"
+	"github.com/mahitss/solguard/gateway/internal/metrics"
 	"github.com/mahitss/solguard/gateway/internal/ratelimit"
 )
 
@@ -2157,4 +2158,378 @@ func TestTieredCORSPreflightAdvertisesAccountHeader(t *testing.T) {
 			t.Fatalf("Access-Control-Allow-Headers = %q, want %q", allowHeaders, header)
 		}
 	}
+}
+
+func doMetricsRequest(t *testing.T, method, serverURL string, headers map[string]string) (*http.Response, []byte) {
+	t.Helper()
+	request, err := http.NewRequest(method, serverURL+"/metrics", nil)
+	if err != nil {
+		t.Fatalf("new metrics request: %v", err)
+	}
+	for name, value := range headers {
+		request.Header.Set(name, value)
+	}
+	response, err := newTestHTTPClient().Do(request)
+	if err != nil {
+		t.Fatalf("%s /metrics: %v", method, err)
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatalf("read metrics response: %v", err)
+	}
+	return response, body
+}
+
+func TestMetricsEndpointExposesRequestsAndLowCardinalityRoutes(t *testing.T) {
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(cleanReport))
+	}))
+	defer mock.Close()
+
+	gw := newTestGateway(mock.URL, time.Second, nil, "")
+	gatewayServer := newTestGatewayServer(t, gw)
+	client := newTestHTTPClient()
+
+	response, body := doJSONRequest(t, client, http.MethodGet, gatewayServer.URL+"/health", "", "")
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("health status = %d, want 200 (body=%s)", response.StatusCode, body)
+	}
+	response, body = doJSONRequest(t, client, http.MethodPost, gatewayServer.URL+"/v1/simulate", validJSONPayload, "")
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("simulate status = %d, want 200 (body=%s)", response.StatusCode, body)
+	}
+	response, body = doJSONRequest(t, client, http.MethodGet, gatewayServer.URL+"/does-not-exist?account_id=acct_hidden", "", "")
+	if response.StatusCode != http.StatusNotFound {
+		t.Fatalf("unknown route status = %d, want 404 (body=%s)", response.StatusCode, body)
+	}
+
+	metricsResponse, metricsBody := doMetricsRequest(t, http.MethodGet, gatewayServer.URL, nil)
+	if metricsResponse.StatusCode != http.StatusOK {
+		t.Fatalf("/metrics status = %d, want 200 (body=%s)", metricsResponse.StatusCode, metricsBody)
+	}
+	if got := metricsResponse.Header.Get("Content-Type"); got != metrics.ContentType {
+		t.Fatalf("Content-Type = %q, want %q", got, metrics.ContentType)
+	}
+	if got := metricsResponse.Header.Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Cache-Control = %q, want no-store", got)
+	}
+
+	output := string(metricsBody)
+	wantSamples := []string{
+		`solguard_http_requests_total{route="/health",method="GET",status="200"} 1`,
+		`solguard_http_requests_total{route="/v1/simulate",method="POST",status="200"} 1`,
+		`solguard_http_requests_total{route="other",method="GET",status="404"} 1`,
+		`solguard_http_request_duration_seconds_bucket{route="/health",le="+Inf"} 1`,
+		`solguard_http_request_duration_seconds_count{route="/health"} 1`,
+		`solguard_http_request_duration_seconds_count{route="/v1/simulate"} 1`,
+		`solguard_http_request_duration_seconds_count{route="other"} 1`,
+	}
+	for _, sample := range wantSamples {
+		if !strings.Contains(output, sample) {
+			t.Fatalf("metrics missing %q\n%s", sample, output)
+		}
+	}
+	for _, header := range []string{
+		"# HELP solguard_http_requests_total ",
+		"# TYPE solguard_http_requests_total counter",
+		"# HELP solguard_http_request_duration_seconds ",
+		"# TYPE solguard_http_request_duration_seconds histogram",
+	} {
+		if !strings.Contains(output, header) {
+			t.Fatalf("metrics missing exposition header %q\n%s", header, output)
+		}
+	}
+	for _, forbidden := range []string{
+		"/does-not-exist",
+		"acct_hidden",
+		"account_id",
+		"127.0.0.1",
+		validJSONPayload,
+	} {
+		if strings.Contains(output, forbidden) {
+			t.Fatalf("metrics leaked high-cardinality or secret value %q\n%s", forbidden, output)
+		}
+	}
+
+	// The scrape request itself is recorded by middleware and appears on the
+	// next scrape under the fixed /metrics route label.
+	secondResponse, secondBody := doMetricsRequest(t, http.MethodGet, gatewayServer.URL, nil)
+	if secondResponse.StatusCode != http.StatusOK {
+		t.Fatalf("second /metrics status = %d, want 200 (body=%s)", secondResponse.StatusCode, secondBody)
+	}
+	if !strings.Contains(
+		string(secondBody),
+		`solguard_http_requests_total{route="/metrics",method="GET",status="200"} 1`,
+	) {
+		t.Fatalf("second metrics scrape missing /metrics route sample\n%s", secondBody)
+	}
+}
+
+func TestMetricsEndpointRejectsNonGET(t *testing.T) {
+	gw := newTestGateway("http://127.0.0.1:1", time.Second, nil, "")
+	gatewayServer := newTestGatewayServer(t, gw)
+
+	response, body := doMetricsRequest(t, http.MethodPost, gatewayServer.URL, nil)
+	assertErrorResponse(t, response, body, http.StatusMethodNotAllowed, "method_not_allowed")
+	if got := response.Header.Get("Allow"); got != http.MethodGet {
+		t.Fatalf("Allow = %q, want GET", got)
+	}
+
+	metricsResponse, metricsBody := doMetricsRequest(t, http.MethodGet, gatewayServer.URL, nil)
+	if metricsResponse.StatusCode != http.StatusOK {
+		t.Fatalf("GET /metrics status = %d, want 200 (body=%s)", metricsResponse.StatusCode, metricsBody)
+	}
+	if !strings.Contains(
+		string(metricsBody),
+		`solguard_http_requests_total{route="/metrics",method="POST",status="405"} 1`,
+	) {
+		t.Fatalf("metrics missing rejected POST sample\n%s", metricsBody)
+	}
+}
+
+func TestLoadMetricsAuthToken(t *testing.T) {
+	t.Setenv(metricsAuthTokenEnvVar, "")
+	if got := loadMetricsAuthToken(); got != "" {
+		t.Fatalf("loadMetricsAuthToken() = %q, want empty", got)
+	}
+	t.Setenv(metricsAuthTokenEnvVar, "  metrics-token-value  ")
+	if got := loadMetricsAuthToken(); got != "metrics-token-value" {
+		t.Fatalf("loadMetricsAuthToken() = %q, want trimmed token", got)
+	}
+}
+
+func TestMetricsEndpointAuthToken(t *testing.T) {
+	const token = "metrics-token-very-secret-value"
+	t.Setenv(metricsAuthTokenEnvVar, token)
+
+	var logBuffer bytes.Buffer
+	gw := newGateway(gatewayConfig{
+		Engine:           newTestEngineClient(t, "http://127.0.0.1:1"),
+		Limiter:          ratelimit.New(1000, time.Minute),
+		LogWriter:        &logBuffer,
+		MetricsAuthToken: loadMetricsAuthToken(),
+	})
+	gatewayServer := newTestGatewayServer(t, gw)
+
+	unauthorizedCases := []struct {
+		name    string
+		headers map[string]string
+	}{
+		{name: "missing"},
+		{name: "invalid bearer", headers: map[string]string{"Authorization": "Bearer wrong-token"}},
+		{name: "malformed bearer", headers: map[string]string{"Authorization": "Basic " + token}},
+		{name: "invalid metrics header", headers: map[string]string{"X-Metrics-Token": "wrong-token"}},
+	}
+	for _, tc := range unauthorizedCases {
+		t.Run(tc.name, func(t *testing.T) {
+			response, body := doMetricsRequest(t, http.MethodGet, gatewayServer.URL, tc.headers)
+			assertErrorResponse(t, response, body, http.StatusUnauthorized, "unauthorized")
+			if strings.Contains(string(body), token) {
+				t.Fatalf("401 response leaked metrics token: %s", body)
+			}
+		})
+	}
+
+	authorizedCases := []struct {
+		name    string
+		headers map[string]string
+	}{
+		{name: "bearer token", headers: map[string]string{"Authorization": "Bearer " + token}},
+		{name: "case-insensitive bearer", headers: map[string]string{"Authorization": "bearer " + token}},
+		{name: "metrics header", headers: map[string]string{"X-Metrics-Token": token}},
+	}
+	for _, tc := range authorizedCases {
+		t.Run(tc.name, func(t *testing.T) {
+			response, body := doMetricsRequest(t, http.MethodGet, gatewayServer.URL, tc.headers)
+			if response.StatusCode != http.StatusOK {
+				t.Fatalf("status = %d, want 200 (body=%s)", response.StatusCode, body)
+			}
+			if got := response.Header.Get("Content-Type"); got != metrics.ContentType {
+				t.Fatalf("Content-Type = %q, want %q", got, metrics.ContentType)
+			}
+			if !strings.Contains(string(body), "# HELP solguard_http_requests_total ") {
+				t.Fatalf("authenticated metrics body missing exposition\n%s", body)
+			}
+			if strings.Contains(string(body), token) {
+				t.Fatalf("metrics body leaked auth token\n%s", body)
+			}
+		})
+	}
+
+	if strings.Contains(logBuffer.String(), token) {
+		t.Fatalf("request logs leaked metrics token: %s", logBuffer.String())
+	}
+}
+
+func TestMetricsRecordRateLimitRejectionsByTier(t *testing.T) {
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(cleanReport))
+	}))
+	defer mock.Close()
+
+	t.Run("free tier", func(t *testing.T) {
+		gw := newTestGateway(mock.URL, time.Second, ratelimit.New(1, time.Minute), "")
+		gatewayServer := newTestGatewayServer(t, gw)
+		client := newTestHTTPClient()
+
+		for i := range 2 {
+			response, body := doJSONRequest(t, client, http.MethodPost, gatewayServer.URL+"/v1/simulate", validJSONPayload, "")
+			wantStatus := http.StatusOK
+			if i == 1 {
+				wantStatus = http.StatusTooManyRequests
+			}
+			if response.StatusCode != wantStatus {
+				t.Fatalf("request %d status = %d, want %d (body=%s)", i+1, response.StatusCode, wantStatus, body)
+			}
+		}
+
+		response, body := doMetricsRequest(t, http.MethodGet, gatewayServer.URL, nil)
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("/metrics status = %d, want 200 (body=%s)", response.StatusCode, body)
+		}
+		if !strings.Contains(string(body), `solguard_rate_limit_rejections_total{tier="free",status="429"} 1`) {
+			t.Fatalf("metrics missing free tier rejection\n%s", body)
+		}
+	})
+
+	t.Run("pro tier", func(t *testing.T) {
+		store := billing.NewMemoryStore()
+		if err := store.UpsertEntitlement(context.Background(), "acct_metrics_pro", billing.PlanPro, billing.StatusActive); err != nil {
+			t.Fatalf("UpsertEntitlement: %v", err)
+		}
+		gw := newTieredTestGateway(t, mock.URL, 100, 1, store, "")
+		gatewayServer := newTestGatewayServer(t, gw)
+		client := newTestHTTPClient()
+
+		for i := range 2 {
+			response, body := doRequestWithAccount(
+				t,
+				client,
+				http.MethodPost,
+				gatewayServer.URL+"/v1/simulate",
+				validJSONPayload,
+				"acct_metrics_pro",
+			)
+			wantStatus := http.StatusOK
+			if i == 1 {
+				wantStatus = http.StatusTooManyRequests
+			}
+			if response.StatusCode != wantStatus {
+				t.Fatalf("pro request %d status = %d, want %d (body=%s)", i+1, response.StatusCode, wantStatus, body)
+			}
+		}
+
+		response, body := doMetricsRequest(t, http.MethodGet, gatewayServer.URL, nil)
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("/metrics status = %d, want 200 (body=%s)", response.StatusCode, body)
+		}
+		if !strings.Contains(string(body), `solguard_rate_limit_rejections_total{tier="pro",status="429"} 1`) {
+			t.Fatalf("metrics missing pro tier rejection\n%s", body)
+		}
+		if strings.Contains(string(body), "acct_metrics_pro") {
+			t.Fatalf("metrics leaked account_id label/value\n%s", body)
+		}
+	})
+}
+
+func TestMetricsRecordWebhookOutcomes(t *testing.T) {
+	gw := newDodoTestGateway(testDodoWebhookSecret, nil)
+	gatewayServer := newTestGatewayServer(t, gw)
+
+	processedBody := []byte(`{"id":"evt_metrics_processed","type":"payment.succeeded","data":{"account_id":"acct_metrics_private"}}`)
+	processedSignature := signDodoBody(testDodoWebhookSecret, processedBody)
+	response, body := doDodoWebhookRequest(t, gatewayServer.URL, processedBody, billing.SignatureHeader, processedSignature, "")
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("processed webhook status = %d, want 200 (body=%s)", response.StatusCode, body)
+	}
+	response, body = doDodoWebhookRequest(t, gatewayServer.URL, processedBody, billing.SignatureHeader, processedSignature, "")
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("duplicate webhook status = %d, want 200 (body=%s)", response.StatusCode, body)
+	}
+
+	ignoredBody := []byte(`{"id":"evt_metrics_ignored","type":"payment.created"}`)
+	response, body = doDodoWebhookRequest(t, gatewayServer.URL, ignoredBody, billing.SignatureHeader, signDodoBody(testDodoWebhookSecret, ignoredBody), "")
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("ignored webhook status = %d, want 200 (body=%s)", response.StatusCode, body)
+	}
+
+	response, body = doDodoWebhookRequest(t, gatewayServer.URL, processedBody, billing.SignatureHeader, "deadbeef", "")
+	if response.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("invalid signature webhook status = %d, want 401 (body=%s)", response.StatusCode, body)
+	}
+
+	invalidJSONBody := []byte(`{"id":`)
+	response, body = doDodoWebhookRequest(t, gatewayServer.URL, invalidJSONBody, billing.SignatureHeader, signDodoBody(testDodoWebhookSecret, invalidJSONBody), "")
+	if response.StatusCode != http.StatusBadRequest {
+		t.Fatalf("invalid JSON webhook status = %d, want 400 (body=%s)", response.StatusCode, body)
+	}
+
+	metricsResponse, metricsBody := doMetricsRequest(t, http.MethodGet, gatewayServer.URL, nil)
+	if metricsResponse.StatusCode != http.StatusOK {
+		t.Fatalf("/metrics status = %d, want 200 (body=%s)", metricsResponse.StatusCode, metricsBody)
+	}
+	output := string(metricsBody)
+	for _, sample := range []string{
+		`solguard_billing_webhook_outcomes_total{outcome="processed"} 1`,
+		`solguard_billing_webhook_outcomes_total{outcome="duplicate"} 1`,
+		`solguard_billing_webhook_outcomes_total{outcome="ignored"} 1`,
+		`solguard_billing_webhook_outcomes_total{outcome="invalid_signature"} 1`,
+		`solguard_billing_webhook_outcomes_total{outcome="error"} 1`,
+	} {
+		if !strings.Contains(output, sample) {
+			t.Fatalf("metrics missing webhook sample %q\n%s", sample, output)
+		}
+	}
+	for _, forbidden := range []string{"evt_metrics_processed", "acct_metrics_private", testDodoWebhookSecret} {
+		if strings.Contains(output, forbidden) {
+			t.Fatalf("metrics leaked webhook value %q\n%s", forbidden, output)
+		}
+	}
+}
+
+func TestMetricsRecordEngineErrors(t *testing.T) {
+	t.Run("502", func(t *testing.T) {
+		mock := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+		mockURL := mock.URL
+		mock.Close()
+
+		gw := newTestGateway(mockURL, 500*time.Millisecond, nil, "")
+		gatewayServer := newTestGatewayServer(t, gw)
+		response, body := doJSONRequest(t, newTestHTTPClient(), http.MethodPost, gatewayServer.URL+"/v1/simulate", validJSONPayload, "")
+		assertErrorResponse(t, response, body, http.StatusBadGateway, "engine_unavailable")
+
+		metricsResponse, metricsBody := doMetricsRequest(t, http.MethodGet, gatewayServer.URL, nil)
+		if metricsResponse.StatusCode != http.StatusOK {
+			t.Fatalf("/metrics status = %d, want 200 (body=%s)", metricsResponse.StatusCode, metricsBody)
+		}
+		if !strings.Contains(string(metricsBody), `solguard_engine_errors_total{status="502"} 1`) {
+			t.Fatalf("metrics missing 502 engine error\n%s", metricsBody)
+		}
+	})
+
+	t.Run("504", func(t *testing.T) {
+		mock := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			select {
+			case <-r.Context().Done():
+			case <-time.After(300 * time.Millisecond):
+			}
+		}))
+		defer mock.Close()
+
+		gw := newTestGateway(mock.URL, 40*time.Millisecond, nil, "")
+		gatewayServer := newTestGatewayServer(t, gw)
+		response, body := doJSONRequest(t, newTestHTTPClient(), http.MethodPost, gatewayServer.URL+"/v1/simulate", validJSONPayload, "")
+		assertErrorResponse(t, response, body, http.StatusGatewayTimeout, "engine_timeout")
+
+		metricsResponse, metricsBody := doMetricsRequest(t, http.MethodGet, gatewayServer.URL, nil)
+		if metricsResponse.StatusCode != http.StatusOK {
+			t.Fatalf("/metrics status = %d, want 200 (body=%s)", metricsResponse.StatusCode, metricsBody)
+		}
+		if !strings.Contains(string(metricsBody), `solguard_engine_errors_total{status="504"} 1`) {
+			t.Fatalf("metrics missing 504 engine error\n%s", metricsBody)
+		}
+	})
 }

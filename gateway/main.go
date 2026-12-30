@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -21,6 +23,7 @@ import (
 	"github.com/mahitss/solguard/gateway/internal/auth"
 	"github.com/mahitss/solguard/gateway/internal/billing"
 	"github.com/mahitss/solguard/gateway/internal/engine"
+	"github.com/mahitss/solguard/gateway/internal/metrics"
 	"github.com/mahitss/solguard/gateway/internal/ratelimit"
 )
 
@@ -39,6 +42,7 @@ const (
 	accountIDHeader             = "X-Account-ID"
 	corsAllowedHeaders          = "Content-Type, X-API-Key, X-Account-ID"
 	defaultProRateLimitRequests = 300
+	metricsAuthTokenEnvVar      = "METRICS_AUTH_TOKEN"
 
 	fallbackErrorJSON = `{"error":{"code":"internal_error","message":"Failed to encode response."}}`
 )
@@ -59,24 +63,28 @@ type errorBody struct {
 }
 
 type gatewayConfig struct {
-	Engine        *engine.Client
-	Limiter       *ratelimit.Limiter
-	ProLimiter    *ratelimit.Limiter
-	AllowedOrigin string
-	Auth          *auth.Authenticator
-	Billing       *billing.Processor
-	LogWriter     io.Writer
+	Engine           *engine.Client
+	Limiter          *ratelimit.Limiter
+	ProLimiter       *ratelimit.Limiter
+	AllowedOrigin    string
+	Auth             *auth.Authenticator
+	Billing          *billing.Processor
+	LogWriter        io.Writer
+	Metrics          *metrics.Registry
+	MetricsAuthToken string
 }
 
 type gateway struct {
-	engine        *engine.Client
-	limiter       *ratelimit.Limiter
-	proLimiter    *ratelimit.Limiter
-	allowedOrigin string
-	auth          *auth.Authenticator
-	billing       *billing.Processor
-	logMu         sync.Mutex
-	logWriter     io.Writer
+	engine           *engine.Client
+	limiter          *ratelimit.Limiter
+	proLimiter       *ratelimit.Limiter
+	allowedOrigin    string
+	auth             *auth.Authenticator
+	billing          *billing.Processor
+	metrics          *metrics.Registry
+	metricsAuthToken string
+	logMu            sync.Mutex
+	logWriter        io.Writer
 }
 
 func newGateway(cfg gatewayConfig) *gateway {
@@ -94,15 +102,21 @@ func newGateway(cfg gatewayConfig) *gateway {
 	if logWriter == nil {
 		logWriter = io.Discard
 	}
+	registry := cfg.Metrics
+	if registry == nil {
+		registry = metrics.NewRegistry()
+	}
 
 	return &gateway{
-		engine:        cfg.Engine,
-		limiter:       limiter,
-		proLimiter:    proLimiter,
-		allowedOrigin: strings.TrimSpace(cfg.AllowedOrigin),
-		auth:          cfg.Auth,
-		billing:       cfg.Billing,
-		logWriter:     logWriter,
+		engine:           cfg.Engine,
+		limiter:          limiter,
+		proLimiter:       proLimiter,
+		allowedOrigin:    strings.TrimSpace(cfg.AllowedOrigin),
+		auth:             cfg.Auth,
+		billing:          cfg.Billing,
+		metrics:          registry,
+		metricsAuthToken: strings.TrimSpace(cfg.MetricsAuthToken),
+		logWriter:        logWriter,
 	}
 }
 
@@ -122,6 +136,7 @@ func (g *gateway) routes() http.Handler {
 	mux.HandleFunc("/v1/decode-evaluate", g.handleDecodeEvaluate)
 	mux.HandleFunc("/v1/billing/status", g.handleBillingStatus)
 	mux.HandleFunc("/webhooks/dodo", g.handleDodoWebhook)
+	mux.HandleFunc("/metrics", g.handleMetrics)
 	mux.HandleFunc("/", g.handleNotFound)
 	return g.withRequestLogging(mux)
 }
@@ -129,6 +144,66 @@ func (g *gateway) routes() http.Handler {
 func (g *gateway) handleNotFound(w http.ResponseWriter, r *http.Request) {
 	g.applyCORS(w, r)
 	writeError(w, http.StatusNotFound, "not_found", "Route not found.")
+}
+
+func loadMetricsAuthToken() string {
+	return strings.TrimSpace(os.Getenv(metricsAuthTokenEnvVar))
+}
+
+// handleMetrics exposes the Prometheus text exposition endpoint. It is
+// unauthenticated when METRICS_AUTH_TOKEN is unset/empty, and otherwise
+// requires a matching Bearer token or X-Metrics-Token header.
+func (g *gateway) handleMetrics(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "Only GET is supported for /metrics.")
+		return
+	}
+	if !g.metricsAuthorized(r) {
+		w.Header().Set("WWW-Authenticate", `Bearer realm="metrics"`)
+		writeError(w, http.StatusUnauthorized, "unauthorized", "Missing or invalid metrics token.")
+		return
+	}
+
+	registry := g.metrics
+	if registry == nil {
+		registry = metrics.NewRegistry()
+	}
+	w.Header().Set("Content-Type", metrics.ContentType)
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, registry.Render())
+}
+
+func (g *gateway) metricsAuthorized(r *http.Request) bool {
+	expected := g.metricsAuthToken
+	if expected == "" {
+		return true
+	}
+
+	var authorizationToken string
+	if token, ok := parseBearerToken(r.Header.Get("Authorization")); ok {
+		authorizationToken = token
+	}
+	headerToken := strings.TrimSpace(r.Header.Get("X-Metrics-Token"))
+	authorizationMatch := secureTokenEqual(authorizationToken, expected)
+	headerMatch := secureTokenEqual(headerToken, expected)
+	return authorizationMatch == 1 || headerMatch == 1
+}
+
+func parseBearerToken(header string) (string, bool) {
+	fields := strings.Fields(header)
+	if len(fields) != 2 || !strings.EqualFold(fields[0], "Bearer") {
+		return "", false
+	}
+	return fields[1], true
+}
+
+func secureTokenEqual(provided, expected string) int {
+	providedDigest := sha256.Sum256([]byte(provided))
+	expectedDigest := sha256.Sum256([]byte(expected))
+	return subtle.ConstantTimeCompare(providedDigest[:], expectedDigest[:])
 }
 
 func (g *gateway) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -198,8 +273,10 @@ func (g *gateway) handleEngineRoute(w http.ResponseWriter, r *http.Request, rout
 		return
 	}
 
-	decision := g.rateLimiterForRequest(r).Allow(clientKey(r))
+	limiter, tier := g.rateLimiterForRequest(r)
+	decision := limiter.Allow(clientKey(r))
 	if !decision.Allowed {
+		g.recordRateLimitRejection(tier, http.StatusTooManyRequests)
 		retryAfter := int(math.Ceil(decision.RetryAfter.Seconds()))
 		if retryAfter < 1 {
 			retryAfter = 1
@@ -245,13 +322,14 @@ func (g *gateway) handleEngineRoute(w http.ResponseWriter, r *http.Request, rout
 	}
 
 	if g.engine == nil {
+		g.recordEngineError(http.StatusBadGateway)
 		writeError(w, http.StatusBadGateway, "engine_unavailable", "Engine is unavailable.")
 		return
 	}
 
 	result, err := route.call(r.Context(), body)
 	if err != nil {
-		writeEngineError(w, err)
+		g.writeEngineError(w, err)
 		return
 	}
 
@@ -272,11 +350,13 @@ func (g *gateway) handleDodoWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if g.billing == nil || !g.billing.Configured() {
+		g.recordWebhookOutcome(metrics.WebhookOutcomeError)
 		writeError(w, http.StatusServiceUnavailable, "billing_not_configured", "Dodo Payments billing webhook is not configured.")
 		return
 	}
 
 	if r.ContentLength > maxRequestBodyBytes {
+		g.recordWebhookOutcome(metrics.WebhookOutcomeError)
 		writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "Request body exceeds the 1 MiB limit.")
 		return
 	}
@@ -287,6 +367,7 @@ func (g *gateway) handleDodoWebhook(w http.ResponseWriter, r *http.Request) {
 		var err error
 		body, err = io.ReadAll(limitedBody)
 		if err != nil {
+			g.recordWebhookOutcome(metrics.WebhookOutcomeError)
 			var maxBytesErr *http.MaxBytesError
 			if errors.As(err, &maxBytesErr) {
 				writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "Request body exceeds the 1 MiB limit.")
@@ -297,6 +378,7 @@ func (g *gateway) handleDodoWebhook(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if len(body) > maxRequestBodyBytes {
+		g.recordWebhookOutcome(metrics.WebhookOutcomeError)
 		writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "Request body exceeds the 1 MiB limit.")
 		return
 	}
@@ -307,6 +389,11 @@ func (g *gateway) handleDodoWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	outcome, err := g.billing.ProcessContext(r.Context(), body, signature, r.Header.Get(billing.WebhookIDHeader))
 	if err != nil {
+		if errors.Is(err, billing.ErrInvalidSignature) {
+			g.recordWebhookOutcome(metrics.WebhookOutcomeInvalidSignature)
+		} else {
+			g.recordWebhookOutcome(metrics.WebhookOutcomeError)
+		}
 		switch {
 		case errors.Is(err, billing.ErrNotConfigured):
 			writeError(w, http.StatusServiceUnavailable, "billing_not_configured", "Dodo Payments billing webhook is not configured.")
@@ -322,6 +409,16 @@ func (g *gateway) handleDodoWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	switch outcome.Status {
+	case "processed":
+		g.recordWebhookOutcome(metrics.WebhookOutcomeProcessed)
+	case "duplicate":
+		g.recordWebhookOutcome(metrics.WebhookOutcomeDuplicate)
+	case "ignored":
+		g.recordWebhookOutcome(metrics.WebhookOutcomeIgnored)
+	default:
+		g.recordWebhookOutcome(metrics.WebhookOutcomeError)
+	}
 	writeJSON(w, http.StatusOK, outcome)
 }
 
@@ -346,6 +443,7 @@ func (g *gateway) handleBillingStatus(w http.ResponseWriter, r *http.Request) {
 
 	decision := g.limiter.Allow(clientKey(r))
 	if !decision.Allowed {
+		g.recordRateLimitRejection(metrics.TierFree, http.StatusTooManyRequests)
 		retryAfter := int(math.Ceil(decision.RetryAfter.Seconds()))
 		if retryAfter < 1 {
 			retryAfter = 1
@@ -479,12 +577,16 @@ func (g *gateway) withRequestLogging(next http.Handler) http.Handler {
 		recorder := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		started := time.Now()
 		next.ServeHTTP(recorder, r)
+		duration := time.Since(started)
 
+		if g.metrics != nil {
+			g.metrics.ObserveHTTPRequest(r.URL.Path, r.Method, recorder.status, duration)
+		}
 		g.logRequest(requestLogEntry{
 			Method:     r.Method,
 			Path:       r.URL.Path,
 			Status:     recorder.status,
-			DurationMS: time.Since(started).Milliseconds(),
+			DurationMS: duration.Milliseconds(),
 			RequestID:  requestID,
 		})
 	})
@@ -526,32 +628,32 @@ func (g *gateway) applyCORS(w http.ResponseWriter, r *http.Request) bool {
 // rateLimiterForRequest selects the configured Pro limiter only when the
 // request carries an X-Account-ID whose stored entitlement is pro/active.
 // Missing headers, unknown/cancelled accounts, unconfigured stores, and lookup
-// errors all fall back to the default limiter.
-func (g *gateway) rateLimiterForRequest(r *http.Request) *ratelimit.Limiter {
+// errors all fall back to the default (free) limiter.
+func (g *gateway) rateLimiterForRequest(r *http.Request) (*ratelimit.Limiter, string) {
 	if g == nil || g.limiter == nil {
-		return nil
+		return nil, metrics.TierFree
 	}
 	if g.proLimiter == nil || g.proLimiter == g.limiter || g.billing == nil {
-		return g.limiter
+		return g.limiter, metrics.TierFree
 	}
 	accountID := strings.TrimSpace(r.Header.Get(accountIDHeader))
 	if accountID == "" || len(accountID) > maxBillingAccountIDLength {
-		return g.limiter
+		return g.limiter, metrics.TierFree
 	}
 	store := g.billing.Store()
 	if store == nil {
-		return g.limiter
+		return g.limiter, metrics.TierFree
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), billingEntitlementTimeout)
 	defer cancel()
 	entitlement, err := store.GetEntitlement(ctx, accountID)
 	if err != nil {
-		return g.limiter
+		return g.limiter, metrics.TierFree
 	}
 	if entitlement.Plan == billing.PlanPro && entitlement.Status == billing.StatusActive {
-		return g.proLimiter
+		return g.proLimiter, metrics.TierPro
 	}
-	return g.limiter
+	return g.limiter, metrics.TierFree
 }
 
 func clientKey(r *http.Request) string {
@@ -575,17 +677,48 @@ func isJSONObject(body []byte) bool {
 	return json.Valid(trimmed)
 }
 
-func writeEngineError(w http.ResponseWriter, err error) {
+func (g *gateway) writeEngineError(w http.ResponseWriter, err error) {
+	status := http.StatusBadGateway
+	code := "engine_unavailable"
+	message := "Engine is unavailable."
 	switch {
 	case errors.Is(err, engine.ErrTimeout):
-		writeError(w, http.StatusGatewayTimeout, "engine_timeout", "Engine request timed out.")
+		status = http.StatusGatewayTimeout
+		code = "engine_timeout"
+		message = "Engine request timed out."
 	case errors.Is(err, engine.ErrResponseTooLarge):
-		writeError(w, http.StatusBadGateway, "engine_response_too_large", "Engine response exceeded the 1 MiB limit.")
+		code = "engine_response_too_large"
+		message = "Engine response exceeded the 1 MiB limit."
 	case errors.Is(err, engine.ErrInvalidResponse):
-		writeError(w, http.StatusBadGateway, "engine_invalid_response", "Engine returned an invalid response.")
-	default:
-		writeError(w, http.StatusBadGateway, "engine_unavailable", "Engine is unavailable.")
+		code = "engine_invalid_response"
+		message = "Engine returned an invalid response."
 	}
+	g.recordEngineError(status)
+	writeError(w, status, code, message)
+}
+
+func (g *gateway) recordEngineError(status int) {
+	if g == nil || g.metrics == nil {
+		return
+	}
+	if status != http.StatusBadGateway && status != http.StatusGatewayTimeout {
+		return
+	}
+	g.metrics.IncEngineError(status)
+}
+
+func (g *gateway) recordRateLimitRejection(tier string, status int) {
+	if g == nil || g.metrics == nil {
+		return
+	}
+	g.metrics.IncRateLimitRejection(tier, status)
+}
+
+func (g *gateway) recordWebhookOutcome(outcome string) {
+	if g == nil || g.metrics == nil {
+		return
+	}
+	g.metrics.IncWebhookOutcome(outcome)
 }
 
 func writeError(w http.ResponseWriter, status int, code, message string) {
@@ -706,13 +839,14 @@ func main() {
 	}
 
 	gw := newGateway(gatewayConfig{
-		Engine:        engineClient,
-		Limiter:       ratelimit.New(limit, window),
-		ProLimiter:    ratelimit.New(proLimit, window),
-		AllowedOrigin: os.Getenv("ALLOWED_ORIGIN"),
-		Auth:          authenticator,
-		Billing:       billingProcessor,
-		LogWriter:     os.Stdout,
+		Engine:           engineClient,
+		Limiter:          ratelimit.New(limit, window),
+		ProLimiter:       ratelimit.New(proLimit, window),
+		AllowedOrigin:    os.Getenv("ALLOWED_ORIGIN"),
+		Auth:             authenticator,
+		Billing:          billingProcessor,
+		LogWriter:        os.Stdout,
+		MetricsAuthToken: loadMetricsAuthToken(),
 	})
 	server := newHTTPServer(":"+port, gw.routes())
 

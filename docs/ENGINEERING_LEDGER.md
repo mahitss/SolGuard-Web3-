@@ -35,6 +35,7 @@ This ledger records milestone decisions, status, and verification evidence under
 | SG-M012.1 | Tier-Aware Gateway Rate Limits, SDK `billingStatus()` & Live Console Plan Lookup | Complete (fast-forward merged into `main` at `8990498` and pushed to `origin/main`) |
 | SG-M013.1 | Merge SG-M012.1 + Embedded Idempotent Billing Migration, Opt-In `AUTO_MIGRATE` & Build-Tagged PostgreSQL Integration Suite | Complete (fast-forward merged into `main` at `1296e68` and pushed to `origin/main`) |
 | SG-M013.2 | Merge SG-M013.1 + PostgreSQL Advisory Lock & `schema_migrations` Ledger + GitHub Actions CI with Live Postgres | Complete (fast-forward merged into `main` at `9824edc` and pushed to `origin/main`) |
+| SG-M014.1 | Zero-Dependency Prometheus `/metrics` Endpoint & Optional `METRICS_AUTH_TOKEN` | Complete (local commit on `feat/sg-m014-1-gateway-metrics`; pending merge/push) |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 
@@ -1503,6 +1504,63 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 - **Single embedded migration:** `billingMigrations` currently contains only `001_billing`; future schema changes must append ordered version entries and corresponding embedded SQL files.
 - **Migration timeout:** The migration transaction remains bounded at 10 seconds; a future long-running migration may need a configurable timeout.
 - **Branch state:** `feat/sg-m013-2-migrations-and-ci` was fast-forward merged into `main` at `9824edc`, and `main` was pushed to `origin/main`.
+
+## SG-M014.1 - Zero-Dependency Prometheus `/metrics` Endpoint & Optional `METRICS_AUTH_TOKEN`
+
+**Status:** Complete (local commit on `feat/sg-m014-1-gateway-metrics`; pending merge/push)
+
+**Date:** 2026-12-31
+
+**Base:** Created `feat/sg-m014-1-gateway-metrics` from `main` at `8afcc69` after verifying `9824edc` (SG-M013.2) is an ancestor of `main`.
+
+**Scope:** `gateway/main.go`, `gateway/main_test.go`, `gateway/internal/metrics/`, `.env.example`, and `docs/ENGINEERING_LEDGER.md`. `engine/`, `sdk/`, and `web/` were not modified. No new Go modules were added; the metrics package uses only the Go standard library.
+
+**Delivered - metrics registry and exposition:**
+
+- Added `gateway/internal/metrics` with a concurrency-safe `Registry` (`sync.Mutex`) and fixed low-cardinality route labels: `/health`, `/v1/simulate`, `/v1/decode-evaluate`, `/v1/billing/status`, `/webhooks/dodo`, `/metrics`, and `other`.
+- `GET /metrics` renders Prometheus text exposition format with `Content-Type: text/plain; version=0.0.4; charset=utf-8`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, and `# HELP` / `# TYPE` lines for every metric family.
+- Metrics exposed:
+  - `solguard_http_requests_total{route,method,status}` counter for every handled request, recorded in the logging middleware.
+  - `solguard_http_request_duration_seconds{route}` histogram with fixed buckets `0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10` seconds plus `+Inf`, cumulative bucket counts, `_sum`, and `_count`.
+  - `solguard_rate_limit_rejections_total{tier,status}` counter for free and pro tier 429 rejections.
+  - `solguard_billing_webhook_outcomes_total{outcome}` counter for `processed`, `duplicate`, `ignored`, `invalid_signature`, and `error`.
+  - `solguard_engine_errors_total{status}` counter for upstream `502` and `504` errors.
+- Non-GET `/metrics` requests return `405` with `Allow: GET` and structured error code `method_not_allowed`.
+
+**Delivered - optional metrics auth:**
+
+- `METRICS_AUTH_TOKEN` is loaded and trimmed at gateway startup (`loadMetricsAuthToken`). When unset or empty, `GET /metrics` is unauthenticated.
+- When set, `GET /metrics` requires `Authorization: Bearer <token>` or `X-Metrics-Token: <token>`. Missing/invalid tokens return `401` with `WWW-Authenticate: Bearer realm="metrics"` before any metrics are rendered.
+- Token comparison uses SHA-256 digests and `crypto/subtle.ConstantTimeCompare`; tokens are never logged, returned, or emitted in metrics output.
+- Request paths are normalized to fixed route labels before storage; raw paths/query strings, API keys, account IDs, event IDs, request bodies, client IPs, and headers are never stored or emitted as metric labels.
+
+**Tests added:**
+
+- `gateway/internal/metrics/metrics_test.go`: route/method/status/tier/outcome normalization, concurrent counter increments, histogram bucket ordering and cumulative counts, Prometheus exposition formatting, and absence of high-cardinality/secrets in output.
+- `gateway/main_test.go`: `/metrics` after health/simulate/not-found requests across multiple scrapes, low-cardinality route labels and no leaked payload/account values, non-GET 405, optional auth missing/invalid/valid Bearer and `X-Metrics-Token` headers, rate-limit rejection counters for free and pro tiers, webhook outcomes, and engine 502/504 error counters.
+
+**Verification evidence:**
+
+| Check | Working directory | Command | Result |
+| --- | --- | --- | --- |
+| Gateway tests | `gateway/` | `go test -count=1 -v ./...` | Pass - all 6 test packages passed, 0 failures, exit 0 |
+| Go static analysis | `gateway/` | `go vet ./...` | Pass - exit 0, no output |
+| Scope check | repository root | `git diff --name-only` | Only `gateway/`, `.env.example`, and this ledger changed; `engine/`, `sdk/`, `web/` untouched |
+| Diff hygiene | repository root | `git diff --check` | Pass - no whitespace errors |
+
+**Security checks:**
+
+- Metrics auth token compared in constant time; unset token disables auth only by explicit configuration.
+- 401 responses and access logs never contain the token or authorization headers.
+- Metric labels are fixed allowlists; arbitrary paths, account IDs, event IDs, client IPs, and request bodies are excluded.
+- `account_id` query values used by `/v1/billing/status` are never added to labels.
+
+**Known limitations / remaining:**
+
+- Metrics are process-local and reset on gateway restart; multi-replica deployments require external scraping aggregation.
+- No Prometheus `/metrics` scrape timeout or request-size body limit is needed for GET-only endpoint, and non-GET remains 405.
+- Authentication remains a single shared token; rotation requires restart.
+- Branch state: `feat/sg-m014-1-gateway-metrics` has not been merged or pushed.
 
 ## Update protocol
 
