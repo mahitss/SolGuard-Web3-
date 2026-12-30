@@ -8,7 +8,10 @@ use std::thread;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::Value;
-use solguard_engine::{RiskReport, RiskSeverity, encode_pubkey};
+use solguard_engine::{
+    RiskReport, RiskSeverity, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID, TokenBalanceDiff,
+    encode_pubkey,
+};
 
 const ENGINE_BIN: &str = env!("CARGO_BIN_EXE_solguard-engine");
 
@@ -178,8 +181,16 @@ enum MockLookupResponse {
     MissingValue,
 }
 
+#[derive(Clone)]
+struct MockTokenAccount {
+    pubkey: String,
+    pre_data_base64: String,
+    post_data_base64: Option<String>,
+    owner: String,
+}
+
 /// A mock JSON-RPC server that handles `getBalance`, `simulateTransaction`,
-/// and optionally `getMultipleAccounts`.
+/// `getTokenAccountsByOwner`, and optionally `getMultipleAccounts`.
 struct MockRpcServer {
     url: String,
     port: u16,
@@ -209,6 +220,28 @@ impl MockRpcServer {
         pre_lamports: u64,
         post_lamports: u64,
         lookup_mode: MockLookupResponse,
+    ) -> Self {
+        Self::spawn_with_scenario(pre_lamports, post_lamports, lookup_mode, Vec::new())
+    }
+
+    fn spawn_with_token_accounts(
+        pre_lamports: u64,
+        post_lamports: u64,
+        token_accounts: Vec<MockTokenAccount>,
+    ) -> Self {
+        Self::spawn_with_scenario(
+            pre_lamports,
+            post_lamports,
+            MockLookupResponse::NotFound,
+            token_accounts,
+        )
+    }
+
+    fn spawn_with_scenario(
+        pre_lamports: u64,
+        post_lamports: u64,
+        lookup_mode: MockLookupResponse,
+        token_accounts: Vec<MockTokenAccount>,
     ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock RPC server");
         let port = listener
@@ -271,57 +304,129 @@ impl MockRpcServer {
                                     "result": pre
                                 })
                             } else if method == "simulateTransaction" {
+                                let mut accounts = vec![serde_json::json!({"lamports": post})];
+                                for token_account in &token_accounts {
+                                    match &token_account.post_data_base64 {
+                                        Some(data_base64) => accounts.push(serde_json::json!({
+                                            "data": [data_base64, "base64"],
+                                            "executable": false,
+                                            "lamports": 2_039_280,
+                                            "owner": token_account.owner,
+                                            "rentEpoch": 0,
+                                            "space": 165
+                                        })),
+                                        None => accounts.push(Value::Null),
+                                    }
+                                }
                                 serde_json::json!({
                                     "jsonrpc": "2.0",
                                     "id": request_value.get("id"),
                                     "result": {
                                         "value": {
-                                            "accounts": [
-                                                {"lamports": post}
-                                            ]
+                                            "accounts": accounts
                                         }
                                     }
                                 })
-                            } else if method == "getMultipleAccounts" {
-                                match &lookup_mode {
-                                    MockLookupResponse::Valid(data_base64) => serde_json::json!({
-                                        "jsonrpc": "2.0",
-                                        "id": request_value.get("id"),
-                                        "result": {
-                                            "context": {"slot": 1},
-                                            "value": [{
-                                                "data": [data_base64, "base64"],
+                            } else if method == "getTokenAccountsByOwner" {
+                                let value: Vec<Value> = token_accounts
+                                    .iter()
+                                    .map(|token_account| {
+                                        serde_json::json!({
+                                            "pubkey": token_account.pubkey,
+                                            "account": {
+                                                "data": [token_account.pre_data_base64, "base64"],
                                                 "executable": false,
-                                                "lamports": 1_000_000,
-                                                "owner": "AddressLookupTab1e1111111111111111111111111",
+                                                "lamports": 2_039_280,
+                                                "owner": token_account.owner,
                                                 "rentEpoch": 0,
-                                                "space": 120
-                                            }]
-                                        }
-                                    }),
-                                    MockLookupResponse::NullAccount => serde_json::json!({
+                                                "space": 165
+                                            }
+                                        })
+                                    })
+                                    .collect();
+                                serde_json::json!({
+                                    "jsonrpc": "2.0",
+                                    "id": request_value.get("id"),
+                                    "result": {"context": {"slot": 1}, "value": value}
+                                })
+                            } else if method == "getMultipleAccounts" {
+                                if !token_accounts.is_empty()
+                                    && matches!(lookup_mode, MockLookupResponse::NotFound)
+                                {
+                                    let requested = request_value
+                                        .get("params")
+                                        .and_then(|params| params.get(0))
+                                        .and_then(Value::as_array);
+                                    let value: Vec<Value> = requested
+                                        .map(|keys| {
+                                            keys.iter()
+                                                .map(|key| {
+                                                    let key_str =
+                                                        key.as_str().unwrap_or_default();
+                                                    token_accounts
+                                                        .iter()
+                                                        .find(|account| account.pubkey == key_str)
+                                                        .map(|account| {
+                                                            serde_json::json!({
+                                                                "data": [account.pre_data_base64, "base64"],
+                                                                "executable": false,
+                                                                "lamports": 2_039_280,
+                                                                "owner": account.owner,
+                                                                "rentEpoch": 0,
+                                                                "space": 165
+                                                            })
+                                                        })
+                                                        .unwrap_or(Value::Null)
+                                                })
+                                                .collect()
+                                        })
+                                        .unwrap_or_default();
+                                    serde_json::json!({
                                         "jsonrpc": "2.0",
                                         "id": request_value.get("id"),
-                                        "result": {"context": {"slot": 1}, "value": [null]}
-                                    }),
-                                    MockLookupResponse::MalformedData => serde_json::json!({
-                                        "jsonrpc": "2.0",
-                                        "id": request_value.get("id"),
-                                        "result": {
-                                            "context": {"slot": 1},
-                                            "value": [{"data": ["!!!not-base64!!!", "base64"]}]
-                                        }
-                                    }),
-                                    MockLookupResponse::MissingValue => serde_json::json!({
-                                        "jsonrpc": "2.0",
-                                        "id": request_value.get("id"),
-                                        "result": {"context": {"slot": 1}}
-                                    }),
-                                    MockLookupResponse::NotFound => serde_json::json!({
-                                        "jsonrpc": "2.0",
-                                        "id": request_value.get("id"),
-                                        "error": {"code": -32601, "message": "Method not found"}
-                                    }),
+                                        "result": {"context": {"slot": 1}, "value": value}
+                                    })
+                                } else {
+                                    match &lookup_mode {
+                                        MockLookupResponse::Valid(data_base64) => serde_json::json!({
+                                            "jsonrpc": "2.0",
+                                            "id": request_value.get("id"),
+                                            "result": {
+                                                "context": {"slot": 1},
+                                                "value": [{
+                                                    "data": [data_base64, "base64"],
+                                                    "executable": false,
+                                                    "lamports": 1_000_000,
+                                                    "owner": "AddressLookupTab1e1111111111111111111111111",
+                                                    "rentEpoch": 0,
+                                                    "space": 120
+                                                }]
+                                            }
+                                        }),
+                                        MockLookupResponse::NullAccount => serde_json::json!({
+                                            "jsonrpc": "2.0",
+                                            "id": request_value.get("id"),
+                                            "result": {"context": {"slot": 1}, "value": [null]}
+                                        }),
+                                        MockLookupResponse::MalformedData => serde_json::json!({
+                                            "jsonrpc": "2.0",
+                                            "id": request_value.get("id"),
+                                            "result": {
+                                                "context": {"slot": 1},
+                                                "value": [{"data": ["!!!not-base64!!!", "base64"]}]
+                                            }
+                                        }),
+                                        MockLookupResponse::MissingValue => serde_json::json!({
+                                            "jsonrpc": "2.0",
+                                            "id": request_value.get("id"),
+                                            "result": {"context": {"slot": 1}}
+                                        }),
+                                        MockLookupResponse::NotFound => serde_json::json!({
+                                            "jsonrpc": "2.0",
+                                            "id": request_value.get("id"),
+                                            "error": {"code": -32601, "message": "Method not found"}
+                                        }),
+                                    }
                                 }
                             } else {
                                 serde_json::json!({
@@ -735,4 +840,174 @@ fn simulate_rpc_lookup_table_missing_or_malformed_data_returns_502() {
             "response must not leak RPC account data: {text}"
         );
     }
+}
+
+fn spl_token_account_data(mint: &[u8; 32], owner: &[u8; 32], amount: u64) -> Vec<u8> {
+    let mut data = vec![0u8; 165];
+    data[0..32].copy_from_slice(mint);
+    data[32..64].copy_from_slice(owner);
+    data[64..72].copy_from_slice(&amount.to_le_bytes());
+    data
+}
+
+#[test]
+fn simulate_rpc_derives_token_balance_diffs_for_token_drain() {
+    let signer = key(1);
+    let token_account = key(20);
+    let mint = key(21);
+    let token_account_pubkey = encode_pubkey(&token_account);
+    let mint_pubkey = encode_pubkey(&mint);
+
+    let pre_data = STANDARD.encode(spl_token_account_data(&mint, &signer, 1_000));
+    let post_data = STANDARD.encode(spl_token_account_data(&mint, &signer, 250));
+    let mock = MockRpcServer::spawn_with_token_accounts(
+        1_000_000,
+        1_000_000,
+        vec![MockTokenAccount {
+            pubkey: token_account_pubkey.clone(),
+            pre_data_base64: pre_data,
+            post_data_base64: Some(post_data),
+            owner: TOKEN_PROGRAM_ID.to_owned(),
+        }],
+    );
+    let rpc_url = mock.url().to_owned();
+    let (mut child, addr) = spawn_engine_with_rpc(&rpc_url);
+
+    let request_body = serde_json::json!({
+        "tx_base64": legacy_transaction_with_signer(),
+        "allowlist": [],
+        "simulate_rpc": true
+    });
+    let payload = serde_json::to_vec(&request_body).expect("serialize request");
+    let (status, body) = http_exchange(&addr, &post_request("/decode-evaluate", &payload));
+
+    let _ = child.kill();
+    let _ = child.wait();
+
+    assert_eq!(
+        status,
+        200,
+        "token-diff simulation must return 200, got {status}: {}",
+        String::from_utf8_lossy(&body)
+    );
+    let text = String::from_utf8_lossy(&body);
+    assert!(
+        text.contains("\"token_balance_diffs\""),
+        "response must include token_balance_diffs: {text}"
+    );
+    assert!(
+        text.contains("\"-750\""),
+        "token delta must serialize as an exact negative decimal string: {text}"
+    );
+
+    let report: RiskReport = serde_json::from_slice(&body).expect("response must be a RiskReport");
+    let telemetry = report.telemetry.as_ref().expect("telemetry is populated");
+    assert_eq!(
+        telemetry.token_balance_diffs,
+        vec![TokenBalanceDiff {
+            mint: mint_pubkey.clone(),
+            pre_amount: 1_000,
+            post_amount: 250,
+            delta: -750,
+        }]
+    );
+
+    let requests = mock.requests();
+    assert!(
+        requests
+            .iter()
+            .any(|request| request.contains("\"method\":\"getTokenAccountsByOwner\"")),
+        "mock should receive getTokenAccountsByOwner for token discovery: {requests:?}"
+    );
+    assert!(
+        requests
+            .iter()
+            .any(|request| request.contains("\"method\":\"getMultipleAccounts\"")
+                && request.contains(&token_account_pubkey)),
+        "mock should receive getMultipleAccounts for pre token balance: {requests:?}"
+    );
+    assert!(
+        requests
+            .iter()
+            .any(|request| request.contains("\"method\":\"simulateTransaction\"")
+                && request.contains(&token_account_pubkey)),
+        "simulateTransaction must request post token account data: {requests:?}"
+    );
+}
+
+#[test]
+fn simulate_rpc_skips_short_and_non_spl_token_account_data() {
+    let signer = key(1);
+
+    // Short pre/post data (<72 bytes) must be skipped safely.
+    let short_account = key(22);
+    let short_data = STANDARD.encode([0u8; 40]);
+    // Non-SPL owner must be skipped even when data is long enough and parseable.
+    let non_spl_account = key(23);
+    let non_spl_mint = key(24);
+    let non_spl_pre = STANDARD.encode(spl_token_account_data(&non_spl_mint, &signer, 900));
+    let non_spl_post = STANDARD.encode(spl_token_account_data(&non_spl_mint, &signer, 100));
+    // Valid pre data whose post data is truncated must be skipped without panic.
+    let truncated_post_account = key(25);
+    let truncated_post_mint = key(26);
+    let truncated_post_pre =
+        STANDARD.encode(spl_token_account_data(&truncated_post_mint, &signer, 500));
+    let truncated_post_data = STANDARD.encode([0u8; 71]);
+
+    let mock = MockRpcServer::spawn_with_token_accounts(
+        1_000_000,
+        1_000_000,
+        vec![
+            MockTokenAccount {
+                pubkey: encode_pubkey(&short_account),
+                pre_data_base64: short_data.clone(),
+                post_data_base64: Some(short_data),
+                owner: TOKEN_2022_PROGRAM_ID.to_owned(),
+            },
+            MockTokenAccount {
+                pubkey: encode_pubkey(&non_spl_account),
+                pre_data_base64: non_spl_pre,
+                post_data_base64: Some(non_spl_post),
+                owner: "11111111111111111111111111111111".to_owned(),
+            },
+            MockTokenAccount {
+                pubkey: encode_pubkey(&truncated_post_account),
+                pre_data_base64: truncated_post_pre,
+                post_data_base64: Some(truncated_post_data),
+                owner: TOKEN_PROGRAM_ID.to_owned(),
+            },
+        ],
+    );
+    let rpc_url = mock.url().to_owned();
+    let (mut child, addr) = spawn_engine_with_rpc(&rpc_url);
+
+    let request_body = serde_json::json!({
+        "tx_base64": legacy_transaction_with_signer(),
+        "allowlist": [],
+        "simulate_rpc": true
+    });
+    let payload = serde_json::to_vec(&request_body).expect("serialize request");
+    let (status, body) = http_exchange(&addr, &post_request("/decode-evaluate", &payload));
+
+    let _ = child.kill();
+    let _ = child.wait();
+
+    assert_eq!(
+        status,
+        200,
+        "non-SPL/short token data must not fail simulation, got {status}: {}",
+        String::from_utf8_lossy(&body)
+    );
+    let report: RiskReport = serde_json::from_slice(&body).expect("response must be a RiskReport");
+    let telemetry = report.telemetry.as_ref().expect("telemetry is populated");
+    assert!(
+        telemetry.token_balance_diffs.is_empty(),
+        "short/non-SPL accounts must be skipped, got {:?}",
+        telemetry.token_balance_diffs
+    );
+    let text = String::from_utf8_lossy(&body);
+    assert!(
+        !text.contains("\"token_balance_diffs\""),
+        "empty token diffs should be omitted from JSON: {text}"
+    );
 }

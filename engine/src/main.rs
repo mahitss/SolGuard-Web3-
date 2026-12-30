@@ -25,9 +25,9 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use solguard_engine::{
-    CpiCall, DecodeError, EvaluateRequest, RpcError, decode_base64_transaction,
-    decode_base64_transaction_with_lookups, evaluate_risk, extract_lookup_table_keys, health,
-    rpc::DEFAULT_RPC_TIMEOUT, rpc_url_from_env,
+    CpiCall, DecodeError, EvaluateRequest, RpcError, SimulationSnapshot,
+    decode_base64_transaction, decode_base64_transaction_with_lookups, evaluate_risk,
+    extract_lookup_table_keys, health, rpc::DEFAULT_RPC_TIMEOUT, rpc_url_from_env,
 };
 
 /// Hard cap applied before any JSON parsing (1 MiB).
@@ -400,11 +400,17 @@ fn decode_evaluate_request_bytes(input: &[u8]) -> Result<Vec<u8>, EvaluationErro
             return Err(EvaluationError::RpcNotConfigured);
         };
         let client = solguard_engine::rpc::SolanaRpcClient::new(rpc_url, DEFAULT_RPC_TIMEOUT);
+        let referenced_accounts = referenced_token_accounts(&snapshot);
         let result = client
-            .simulate(&request.tx_base64, &snapshot.signer_pubkey)
+            .simulate_with_referenced_accounts(
+                &request.tx_base64,
+                &snapshot.signer_pubkey,
+                &referenced_accounts,
+            )
             .map_err(EvaluationError::RpcError)?;
         snapshot.pre_sol_lamports = result.pre_sol_lamports;
         snapshot.post_sol_lamports = result.post_sol_lamports;
+        snapshot.token_balance_diffs = result.token_balance_diffs;
         for program_id in &result.cpi_calls {
             snapshot.cpi_calls.push(CpiCall {
                 program_id: program_id.clone(),
@@ -416,6 +422,34 @@ fn decode_evaluate_request_bytes(input: &[u8]) -> Result<Vec<u8>, EvaluationErro
     let report = evaluate_risk(&snapshot, &allowlist);
 
     serde_json::to_vec(&report).map_err(|_| EvaluationError::EncodeFailed)
+}
+
+/// Collects addresses referenced by decoded instructions that may identify SPL
+/// Token / Token-2022 accounts (destinations, delegates, and authority
+/// targets), preserving first-seen order. The RPC adapter deduplicates these
+/// with owner-discovered token accounts and enforces its own inspection cap.
+fn referenced_token_accounts(snapshot: &SimulationSnapshot) -> Vec<String> {
+    let mut accounts = Vec::new();
+    let mut push = |address: &str| {
+        if !address.is_empty() && !accounts.iter().any(|existing| existing == address) {
+            accounts.push(address.to_owned());
+        }
+    };
+    for instruction in &snapshot.instructions {
+        if let Some(destination) = &instruction.destination {
+            push(destination);
+        }
+        if let Some(spender) = &instruction.spender {
+            push(spender);
+        }
+        if let Some(authority_target) = &instruction.authority_target {
+            push(authority_target);
+        }
+    }
+    for closed_account in &snapshot.closed_token_accounts {
+        push(&closed_account.destination);
+    }
+    accounts
 }
 
 fn evaluation_error_response(error: EvaluationError) -> HttpResponse {

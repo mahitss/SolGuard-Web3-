@@ -20,12 +20,21 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::Value;
 
-use crate::decoder::{MAX_LOOKUP_TABLES, parse_lookup_table_account};
+use crate::decoder::{
+    MAX_LOOKUP_TABLES, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID, encode_pubkey,
+    parse_lookup_table_account,
+};
+use crate::types::TokenBalanceDiff;
 
 /// Maximum RPC response body size (1 MiB).
 pub const MAX_RPC_RESPONSE_BYTES: usize = 1024 * 1024;
 /// Default RPC request timeout.
 pub const DEFAULT_RPC_TIMEOUT: Duration = Duration::from_secs(5);
+/// Minimum byte length of the base SPL Token account layout: mint (32),
+/// owner (32), and amount (`u64` LE, 8) occupy bytes `0..72`.
+pub const SPL_TOKEN_ACCOUNT_BASE_LEN: usize = 72;
+/// Maximum number of candidate token accounts inspected per simulation.
+pub const MAX_TOKEN_ACCOUNTS_INSPECTED: usize = 32;
 
 const SOLANA_RPC_URL_ENV: &str = "SOLANA_RPC_URL";
 const DEFAULT_HTTP_PORT: u16 = 80;
@@ -109,8 +118,9 @@ impl RpcError {
     }
 }
 
-/// Result of an RPC simulation enrichment: pre and post SOL lamport balances
-/// plus any nested CPI program IDs extracted from simulation logs.
+/// Result of an RPC simulation enrichment: pre and post SOL lamport balances,
+/// nested CPI program IDs from simulation logs, and derived SPL token balance
+/// diffs for touched token accounts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RpcSimulationResult {
     /// Signer SOL balance before simulation, in lamports.
@@ -119,6 +129,27 @@ pub struct RpcSimulationResult {
     pub post_sol_lamports: u64,
     /// Program IDs invoked at depth >= 2 from `simulateTransaction` logs.
     pub cpi_calls: Vec<String>,
+    /// Non-zero SPL Token / Token-2022 balance changes derived from pre
+    /// (`getMultipleAccounts`) and post (`simulateTransaction`) account data.
+    pub token_balance_diffs: Vec<TokenBalanceDiff>,
+}
+
+/// Base fields parsed from a standard SPL Token account layout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ParsedTokenAccount {
+    mint: String,
+    amount: u64,
+}
+
+/// Post-simulation state for one inspected token account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum TokenPostState {
+    /// The RPC response did not include usable data for this account.
+    Missing,
+    /// The account was explicitly returned as `null` (closed/removed).
+    Closed,
+    /// The account data parsed as an SPL Token account.
+    Parsed(ParsedTokenAccount),
 }
 
 /// Reads and validates `SOLANA_RPC_URL` from the environment.
@@ -176,22 +207,160 @@ impl SolanaRpcClient {
         }
     }
 
-    /// Simulates a transaction and returns pre/post SOL lamport balances.
+    /// Simulates a transaction and returns pre/post SOL lamport balances plus
+    /// derived SPL token balance diffs for the signer's token accounts.
     ///
-    /// Calls `getBalance` for the signer (pre balance) and
-    /// `simulateTransaction` (post balance). Never logs the RPC URL.
+    /// Calls `getBalance` for the signer (pre balance), discovers the signer's
+    /// SPL Token / Token-2022 accounts, fetches their pre balances via
+    /// `getMultipleAccounts`, and simulates the transaction to obtain post
+    /// balances. Never logs the RPC URL.
     pub fn simulate(
         &self,
         tx_base64: &str,
         signer_pubkey: &str,
     ) -> Result<RpcSimulationResult, RpcError> {
+        self.simulate_with_referenced_accounts(tx_base64, signer_pubkey, &[])
+    }
+
+    /// Simulates a transaction and additionally inspects signer-associated
+    /// token accounts plus any address referenced by the decoded transaction.
+    ///
+    /// Token discovery and token-account RPC enrichment are best-effort: a
+    /// failed discovery call, malformed account data, non-SPL accounts, or
+    /// unchanged balances are skipped without failing the simulation. SOL
+    /// balance retrieval and `simulateTransaction` remain fatal on RPC failure.
+    /// Never logs or returns the RPC URL.
+    pub fn simulate_with_referenced_accounts(
+        &self,
+        tx_base64: &str,
+        signer_pubkey: &str,
+        referenced_accounts: &[String],
+    ) -> Result<RpcSimulationResult, RpcError> {
         let pre = self.get_balance(signer_pubkey)?;
-        let (post, cpi_calls) = self.simulate_transaction(tx_base64, signer_pubkey)?;
+        let token_accounts =
+            self.discover_token_accounts(signer_pubkey, referenced_accounts);
+        let pre_token_accounts = self.get_token_accounts_pre(&token_accounts);
+        let (post, cpi_calls, post_token_states) =
+            self.simulate_transaction(tx_base64, signer_pubkey, &token_accounts)?;
+        let token_balance_diffs = derive_token_balance_diffs(
+            &token_accounts,
+            &pre_token_accounts,
+            &post_token_states,
+        );
         Ok(RpcSimulationResult {
             pre_sol_lamports: pre,
             post_sol_lamports: post,
             cpi_calls,
+            token_balance_diffs,
         })
+    }
+
+    /// Discovers candidate token account addresses from the signer's SPL Token
+    /// and Token-2022 accounts plus addresses referenced by the transaction.
+    /// Caps the total number of inspected accounts and deduplicates entries.
+    fn discover_token_accounts(
+        &self,
+        signer_pubkey: &str,
+        referenced_accounts: &[String],
+    ) -> Vec<String> {
+        let mut accounts: Vec<String> = Vec::new();
+        for program_id in [TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID] {
+            for pubkey in self.get_token_accounts_by_owner(signer_pubkey, program_id) {
+                push_unique_token_account(
+                    &mut accounts,
+                    signer_pubkey,
+                    &pubkey,
+                );
+            }
+        }
+        for account in referenced_accounts {
+            push_unique_token_account(&mut accounts, signer_pubkey, account);
+        }
+        accounts
+    }
+
+    /// Calls `getTokenAccountsByOwner` for one token program and extracts
+    /// candidate token account pubkeys.
+    ///
+    /// Best-effort: any RPC/transport error or malformed result returns an
+    /// empty list so token enrichment never fails the underlying simulation.
+    fn get_token_accounts_by_owner(
+        &self,
+        owner_pubkey: &str,
+        program_id: &str,
+    ) -> Vec<String> {
+        let params = serde_json::json!([
+            owner_pubkey,
+            {"programId": program_id},
+            {"encoding": "base64"}
+        ]);
+        let body = match serde_json::to_string(&jsonrpc_request(
+            3,
+            "getTokenAccountsByOwner",
+            &params,
+        )) {
+            Ok(body) => body,
+            Err(_) => return Vec::new(),
+        };
+        let response = match self.post_json(&body) {
+            Ok(response) => response,
+            Err(_) => return Vec::new(),
+        };
+        let result = match extract_result(&response) {
+            Ok(result) => result,
+            Err(_) => return Vec::new(),
+        };
+        let Some(value) = result.get("value").and_then(Value::as_array) else {
+            return Vec::new();
+        };
+        value
+            .iter()
+            .take(MAX_TOKEN_ACCOUNTS_INSPECTED)
+            .filter_map(|entry| entry.get("pubkey").and_then(Value::as_str))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// Fetches pre-simulation account data for candidate token accounts via
+    /// `getMultipleAccounts` with base64 encoding.
+    ///
+    /// Returns `None` entries for missing/null/malformed/non-SPL accounts.
+    /// Best-effort: any RPC/transport error returns an all-`None` vector.
+    fn get_token_accounts_pre(
+        &self,
+        token_accounts: &[String],
+    ) -> Vec<Option<ParsedTokenAccount>> {
+        let empty = vec![None; token_accounts.len()];
+        if token_accounts.is_empty() {
+            return empty;
+        }
+        let params = serde_json::json!([token_accounts, {"encoding": "base64"}]);
+        let body = match serde_json::to_string(&jsonrpc_request(
+            4,
+            "getMultipleAccounts",
+            &params,
+        )) {
+            Ok(body) => body,
+            Err(_) => return empty,
+        };
+        let response = match self.post_json(&body) {
+            Ok(response) => response,
+            Err(_) => return empty,
+        };
+        let result = match extract_result(&response) {
+            Ok(result) => result,
+            Err(_) => return empty,
+        };
+        let Some(accounts) = result.get("value").and_then(Value::as_array) else {
+            return empty;
+        };
+        if accounts.len() != token_accounts.len() {
+            return empty;
+        }
+        accounts
+            .iter()
+            .map(parse_token_account_entry)
+            .collect()
     }
 
     /// Fetches and parses Address Lookup Table accounts via the
@@ -213,7 +382,7 @@ impl SolanaRpcClient {
         }
 
         let params = serde_json::json!([table_keys, {"encoding": "base64"}]);
-        let body = serde_json::to_string(&jsonrpc_request(1, "getMultipleAccounts", &[params]))
+        let body = serde_json::to_string(&jsonrpc_request(1, "getMultipleAccounts", &params))
             .map_err(|_| RpcError::InvalidResponse)?;
         let response = self.post_json(&body)?;
         let result = extract_result(&response)?;
@@ -254,7 +423,7 @@ impl SolanaRpcClient {
     /// Calls the `getBalance` JSON-RPC method for a pubkey.
     fn get_balance(&self, pubkey: &str) -> Result<u64, RpcError> {
         let params = serde_json::json!([pubkey, {}]);
-        let body = serde_json::to_string(&jsonrpc_request(1, "getBalance", &[params]))
+        let body = serde_json::to_string(&jsonrpc_request(1, "getBalance", &params))
             .map_err(|_| RpcError::InvalidResponse)?;
         let response = self.post_json(&body)?;
         let result = extract_result(&response)?;
@@ -263,24 +432,33 @@ impl SolanaRpcClient {
 
     /// Calls the `simulateTransaction` JSON-RPC method.
     ///
-    /// Returns the post balance and any CPI program IDs extracted from the
-    /// simulation logs (invoke depth >= 2). Never fails if logs are absent or
-    /// empty — simply returns zero extracted CPIs.
+    /// Requests the signer account first (for post SOL balance) followed by
+    /// any inspected token accounts, all with base64 account data. Returns the
+    /// post SOL balance, CPI program IDs extracted from logs (invoke depth
+    /// >= 2), and parsed post states for the token accounts. Never fails if
+    /// logs are absent or empty.
     fn simulate_transaction(
         &self,
         tx_base64: &str,
         signer_pubkey: &str,
-    ) -> Result<(u64, Vec<String>), RpcError> {
+        token_accounts: &[String],
+    ) -> Result<(u64, Vec<String>, Vec<TokenPostState>), RpcError> {
+        let mut addresses = Vec::with_capacity(1 + token_accounts.len());
+        addresses.push(Value::String(signer_pubkey.to_owned()));
+        addresses.extend(token_accounts.iter().cloned().map(Value::String));
         let params = serde_json::json!([
             tx_base64,
             {
                 "encoding": "base64",
                 "sigVerify": false,
                 "replaceRecentBlockhash": true,
-                "accounts": [signer_pubkey]
+                "accounts": {
+                    "encoding": "base64",
+                    "addresses": addresses
+                }
             }
         ]);
-        let body = serde_json::to_string(&jsonrpc_request(2, "simulateTransaction", &[params]))
+        let body = serde_json::to_string(&jsonrpc_request(2, "simulateTransaction", &params))
             .map_err(|_| RpcError::InvalidResponse)?;
         let response = self.post_json(&body)?;
         let result = extract_result(&response)?;
@@ -297,6 +475,19 @@ impl SolanaRpcClient {
 
         // Extract nested CPI program IDs from simulation logs, if present.
         // Never fail if logs are absent or empty.
+        let post_token_states = token_accounts
+            .iter()
+            .enumerate()
+            .map(|(index, _)| match accounts.get(index + 1) {
+                None => TokenPostState::Missing,
+                Some(account) if account.is_null() => TokenPostState::Closed,
+                Some(account) => match parse_token_account_entry(account) {
+                    Some(parsed) => TokenPostState::Parsed(parsed),
+                    None => TokenPostState::Missing,
+                },
+            })
+            .collect();
+
         let cpi_calls = result
             .get("value")
             .and_then(|v| v.get("logs"))
@@ -305,7 +496,7 @@ impl SolanaRpcClient {
                 extract_cpi_from_logs(logs)
             });
 
-        Ok((post, cpi_calls))
+        Ok((post, cpi_calls, post_token_states))
     }
 
     /// Sends an HTTP POST JSON request to the RPC endpoint.
@@ -367,6 +558,130 @@ impl SolanaRpcClient {
     }
 }
 
+/// Adds a non-empty candidate token account address if it is not the signer,
+/// not already present, and the inspected-account cap has not been reached.
+fn push_unique_token_account(accounts: &mut Vec<String>, signer_pubkey: &str, candidate: &str) {
+    if candidate.is_empty()
+        || candidate == signer_pubkey
+        || accounts.len() >= MAX_TOKEN_ACCOUNTS_INSPECTED
+        || accounts.iter().any(|existing| existing == candidate)
+    {
+        return;
+    }
+    accounts.push(candidate.to_owned());
+}
+
+/// Bounds-checked parser for the base SPL Token account layout.
+///
+/// Layout (little-endian):
+/// * `0..32`: mint pubkey bytes
+/// * `32..64`: owner pubkey bytes
+/// * `64..72`: token amount (`u64` LE)
+///
+/// Slices shorter than [`SPL_TOKEN_ACCOUNT_BASE_LEN`] (72 bytes) are rejected
+/// without panicking. The all-zero mint is rejected as an uninitialized account.
+fn parse_spl_token_account(data: &[u8]) -> Option<ParsedTokenAccount> {
+    if data.len() < SPL_TOKEN_ACCOUNT_BASE_LEN {
+        return None;
+    }
+    let mint: [u8; 32] = data.get(0..32)?.try_into().ok()?;
+    if mint == [0u8; 32] {
+        return None;
+    }
+    let _owner: [u8; 32] = data.get(32..64)?.try_into().ok()?;
+    let amount_bytes: [u8; 8] = data.get(64..72)?.try_into().ok()?;
+    Some(ParsedTokenAccount {
+        mint: encode_pubkey(&mint),
+        amount: u64::from_le_bytes(amount_bytes),
+    })
+}
+
+/// Parses one `getMultipleAccounts` / `simulateTransaction` account JSON entry
+/// into a token account when its owner is SPL Token or Token-2022 (when the
+/// `owner` field is present) and its base64 `data` matches the base SPL Token
+/// layout. Any missing, null, malformed, or non-SPL entry returns `None`.
+fn parse_token_account_entry(account: &Value) -> Option<ParsedTokenAccount> {
+    if let Some(owner_value) = account.get("owner") {
+        let owner = owner_value.as_str()?;
+        if owner != TOKEN_PROGRAM_ID && owner != TOKEN_2022_PROGRAM_ID {
+            return None;
+        }
+    }
+    let data = account.get("data")?;
+    let encoded = match data {
+        Value::Array(parts) => {
+            let [encoded_value, encoding_value] = parts.as_slice() else {
+                return None;
+            };
+            if encoding_value.as_str()? != "base64" {
+                return None;
+            }
+            encoded_value.as_str()?
+        }
+        Value::String(encoded) => encoded.as_str(),
+        _ => return None,
+    };
+    let bytes = STANDARD.decode(encoded).ok()?;
+    parse_spl_token_account(&bytes)
+}
+
+/// Derives exact per-mint token balance diffs from aligned candidate addresses,
+/// parsed pre states, and post states. Missing pre/post data and mint
+/// mismatches are skipped. Accounts sharing a mint are summed with `i128`
+/// before the unchanged check so unchanged accounts still contribute to the
+/// mint total; any total that overflows `u64` is skipped rather than truncated.
+fn derive_token_balance_diffs(
+    token_accounts: &[String],
+    pre_accounts: &[Option<ParsedTokenAccount>],
+    post_states: &[TokenPostState],
+) -> Vec<TokenBalanceDiff> {
+    let mut totals: Vec<(String, i128, i128)> = Vec::new();
+
+    for (index, _account) in token_accounts.iter().enumerate() {
+        let Some(Some(pre)) = pre_accounts.get(index) else {
+            continue;
+        };
+        let post_amount = match post_states.get(index) {
+            Some(TokenPostState::Parsed(post)) => {
+                if post.mint != pre.mint {
+                    continue;
+                }
+                post.amount
+            }
+            Some(TokenPostState::Closed) => 0,
+            Some(TokenPostState::Missing) | None => continue,
+        };
+        let pre_delta = i128::from(pre.amount);
+        let post_delta = i128::from(post_amount);
+        if let Some((_, total_pre, total_post)) = totals
+            .iter_mut()
+            .find(|(mint, _, _)| mint == &pre.mint)
+        {
+            *total_pre += pre_delta;
+            *total_post += post_delta;
+        } else {
+            totals.push((pre.mint.clone(), pre_delta, post_delta));
+        }
+    }
+
+    totals
+        .into_iter()
+        .filter_map(|(mint, total_pre, total_post)| {
+            if total_pre == total_post {
+                return None;
+            }
+            let pre_amount = u64::try_from(total_pre).ok()?;
+            let post_amount = u64::try_from(total_post).ok()?;
+            Some(TokenBalanceDiff {
+                mint,
+                pre_amount,
+                post_amount,
+                delta: total_post - total_pre,
+            })
+        })
+        .collect()
+}
+
 /// Parses a validated RPC URL into (host, port, path).
 ///
 /// Never logs the URL.
@@ -388,7 +703,7 @@ fn parse_url(url: &str) -> (String, u16, String) {
 }
 
 /// Builds a JSON-RPC 2.0 request value.
-fn jsonrpc_request(id: u64, method: &str, params: &[Value]) -> Value {
+fn jsonrpc_request(id: u64, method: &str, params: &Value) -> Value {
     serde_json::json!({
         "jsonrpc": "2.0",
         "id": id,
@@ -682,5 +997,155 @@ mod tests {
         let logs: Vec<Value> = vec![serde_json::json!(42)];
         let cpis = extract_cpi_from_logs(&logs);
         assert!(cpis.is_empty(), "non-string log entries must be skipped");
+    }
+
+    fn token_account_bytes(mint: &[u8; 32], amount: u64) -> Vec<u8> {
+        let mut data = vec![0u8; SPL_TOKEN_ACCOUNT_BASE_LEN];
+        data[0..32].copy_from_slice(mint);
+        data[64..72].copy_from_slice(&amount.to_le_bytes());
+        data
+    }
+
+    #[test]
+    fn parse_spl_token_account_parses_base_layout_and_rejects_short_data() {
+        let mint = [7u8; 32];
+        let data = token_account_bytes(&mint, 12_345);
+        match parse_spl_token_account(&data) {
+            Some(parsed) => {
+                assert_eq!(parsed.mint, encode_pubkey(&mint));
+                assert_eq!(parsed.amount, 12_345);
+            }
+            None => assert!(false, "72-byte layout must parse"),
+        }
+
+        for len in [0usize, 1, 31, 32, 63, 64, 71] {
+            assert!(
+                parse_spl_token_account(&data[..len]).is_none(),
+                "slice of length {len} must be rejected"
+            );
+        }
+        let zero_mint = token_account_bytes(&[0u8; 32], 1);
+        assert!(parse_spl_token_account(&zero_mint).is_none());
+    }
+
+    #[test]
+    fn parse_token_account_entry_skips_non_spl_and_malformed_data() {
+        let mint = [9u8; 32];
+        let encoded = STANDARD.encode(token_account_bytes(&mint, 42));
+        let valid = serde_json::json!({
+            "owner": TOKEN_PROGRAM_ID,
+            "data": [encoded, "base64"]
+        });
+        assert_eq!(
+            parse_token_account_entry(&valid).map(|parsed| parsed.amount),
+            Some(42)
+        );
+
+        let non_spl = serde_json::json!({
+            "owner": "11111111111111111111111111111111",
+            "data": [encoded, "base64"]
+        });
+        assert!(parse_token_account_entry(&non_spl).is_none());
+
+        let short = serde_json::json!({
+            "owner": TOKEN_2022_PROGRAM_ID,
+            "data": [STANDARD.encode([0u8; 10]), "base64"]
+        });
+        assert!(parse_token_account_entry(&short).is_none());
+
+        let malformed = serde_json::json!({
+            "owner": TOKEN_PROGRAM_ID,
+            "data": ["!!!not-base64!!!", "base64"]
+        });
+        assert!(parse_token_account_entry(&malformed).is_none());
+    }
+
+    #[test]
+    fn push_unique_token_account_enforces_cap() {
+        let mut accounts = Vec::new();
+        for index in 0..(MAX_TOKEN_ACCOUNTS_INSPECTED + 5) {
+            push_unique_token_account(
+                &mut accounts,
+                "signer",
+                &format!("token-account-{index}"),
+            );
+        }
+        assert_eq!(accounts.len(), MAX_TOKEN_ACCOUNTS_INSPECTED);
+        // Duplicates and the signer are ignored.
+        let mut small = Vec::new();
+        push_unique_token_account(&mut small, "signer", "signer");
+        push_unique_token_account(&mut small, "signer", "token-a");
+        push_unique_token_account(&mut small, "signer", "token-a");
+        assert_eq!(small, vec!["token-a".to_owned()]);
+    }
+
+    #[test]
+    fn derive_token_balance_diffs_skips_unchanged_and_missing_accounts() {
+        let token_accounts = vec!["acct-1".to_owned(), "acct-2".to_owned()];
+        let pre = vec![
+            Some(ParsedTokenAccount {
+                mint: "mint-a".to_owned(),
+                amount: 100,
+            }),
+            Some(ParsedTokenAccount {
+                mint: "mint-b".to_owned(),
+                amount: 50,
+            }),
+        ];
+        let post = vec![
+            TokenPostState::Parsed(ParsedTokenAccount {
+                mint: "mint-a".to_owned(),
+                amount: 100,
+            }),
+            TokenPostState::Missing,
+        ];
+        assert!(derive_token_balance_diffs(&token_accounts, &pre, &post).is_empty());
+    }
+
+    #[test]
+    fn derive_token_balance_diffs_sums_shared_mint_accounts() {
+        let token_accounts = vec![
+            "acct-1".to_owned(),
+            "acct-2".to_owned(),
+            "acct-3".to_owned(),
+        ];
+        let pre = vec![
+            Some(ParsedTokenAccount {
+                mint: "mint-a".to_owned(),
+                amount: 100,
+            }),
+            Some(ParsedTokenAccount {
+                mint: "mint-a".to_owned(),
+                amount: 50,
+            }),
+            Some(ParsedTokenAccount {
+                mint: "mint-b".to_owned(),
+                amount: 7,
+            }),
+        ];
+        let post = vec![
+            TokenPostState::Parsed(ParsedTokenAccount {
+                mint: "mint-a".to_owned(),
+                amount: 100,
+            }),
+            TokenPostState::Parsed(ParsedTokenAccount {
+                mint: "mint-a".to_owned(),
+                amount: 20,
+            }),
+            TokenPostState::Parsed(ParsedTokenAccount {
+                mint: "mint-b".to_owned(),
+                amount: 7,
+            }),
+        ];
+        let diffs = derive_token_balance_diffs(&token_accounts, &pre, &post);
+        assert_eq!(
+            diffs,
+            vec![TokenBalanceDiff {
+                mint: "mint-a".to_owned(),
+                pre_amount: 150,
+                post_amount: 120,
+                delta: -30,
+            }]
+        );
     }
 }

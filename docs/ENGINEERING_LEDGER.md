@@ -1059,7 +1059,7 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 
 ## SG-M010.1 — Deactivated LUT Rejection, Token-2022 Sensitive-Action Rule, Optional Token Balance Diffs & UI
 
-**Status:** Complete locally on branch `feat/sg-m010-1-token-diffs-and-lut` (committed locally; not merged or pushed)
+**Status:** Complete (committed locally on `feat/sg-m010-1-token-diffs-and-lut` at `1029f20`; fast-forward merged into local `main` at `1029f20`; not pushed)
 
 **Date:** 2026-12-30
 
@@ -1109,11 +1109,69 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 
 **Known limitations / remaining (for next phase):**
 
-- **Token diff source:** `token_balance_diffs` is additive pass-through data from `SimulationSnapshot` / `EvaluateRequest`; the live RPC simulation adapter still enriches only SOL balances and does not parse SPL token pre/post balances yet.
+- **Token diff source at SG-M010.1:** `token_balance_diffs` was additive pass-through data from `SimulationSnapshot` / `EvaluateRequest`; live RPC token balance enrichment is added in SG-M010.2 below.
 - **Token-2022 extension state:** the decoder recognizes standard SPL instruction tags under Token-2022, but extension-specific account state (transfer hooks, permanent delegates, transfer fees, default-frozen state) is not parsed; the rule surfaces a generic Caution signal for sensitive non-allowlisted actions instead.
 - **LUT header semantics:** deactivation slot is now rejected, but the lookup table authority field (bytes `12..44`) is still not validated.
 - **Live RPC:** no live Devnet/Mainnet RPC smoke test; engine RPC tests use local mock servers.
-- **Branch state:** `feat/sg-m010-1-token-diffs-and-lut` is committed locally only per instruction; it is not merged into `main` and not pushed.
+- **Branch state:** `feat/sg-m010-1-token-diffs-and-lut` was committed locally at `1029f20` and later fast-forward merged into local `main` at `1029f20` for SG-M010.2; it has not been pushed (`origin/main` remained at `abdd149`).
+- Existing outstanding items remain: gateway in-memory rate limiting, distributed observability/metrics/tracing, and Dodo Payments test-mode / hosted URL verification.
+
+## SG-M010.2 - RPC-Derived SPL Token Balance Diffs
+
+**Status:** Complete locally on branch `feat/sg-m010-2-rpc-token-diffs` (committed locally; not merged or pushed)
+
+**Date:** 2026-12-30
+
+**Branch:** Fast-forward merged SG-M010.1 `1029f2044b2e6fd57bdfe6c2c20f9209394dbb5b` into local `main` (advanced `main` from `abdd149` to `1029f20`; `origin/main` untouched), then created `feat/sg-m010-2-rpc-token-diffs` from local `main`.
+
+**Scope:** `engine/src/rpc.rs`, `engine/src/main.rs`, `engine/tests/rpc.rs`, and `docs/ENGINEERING_LEDGER.md`. `gateway/`, `sdk/`, and `web/` were not modified. No new external Rust crates or dependencies were added.
+
+**Delivered - SPL Token Account Parsing (`engine/src/rpc.rs`):**
+
+- Added bounds-checked base SPL Token account parser using the standard 72-byte prefix: mint pubkey bytes `0..32`, owner pubkey bytes `32..64`, and `u64` little-endian amount bytes `64..72`.
+- `SPL_TOKEN_ACCOUNT_BASE_LEN = 72` and `MAX_TOKEN_ACCOUNTS_INSPECTED = 32` are public constants.
+- Slices shorter than 72 bytes return `None` via checked `get(...)` and `try_into()` without indexing panics. The all-zero mint is rejected as an uninitialized account.
+- RPC account JSON parsing accepts `data` as `[base64, "base64"]` or a base64 string; null, missing, malformed base64, wrong encoding, missing/partial data, non-base64 account entries, and accounts owned by an owner other than `TOKEN_PROGRAM_ID` or `TOKEN_2022_PROGRAM_ID` (when `owner` is present) are safely skipped.
+- Token-2022 accounts use the same base layout prefix; extension bytes beyond byte 72 are ignored.
+
+**Delivered - RPC Pre/Post Token Enrichment (`engine/src/rpc.rs`, `engine/src/main.rs`):**
+
+- Added `SolanaRpcClient::simulate_with_referenced_accounts(tx_base64, signer_pubkey, referenced_accounts)`; existing `simulate(...)` delegates to it with no referenced accounts.
+- Discovery flow per `simulate_rpc: true` request:
+  1. Fetch signer SOL pre balance via `getBalance`.
+  2. Discover candidate token accounts via best-effort `getTokenAccountsByOwner` for both SPL Token and Token-2022, plus decoded instruction `destination`, `spender`, `authority_target`, and closed-account destinations collected by `referenced_token_accounts` in `engine/src/main.rs`.
+  3. Deduplicate candidates, exclude empty entries and the signer pubkey itself, and hard-cap the total inspected per simulation at `MAX_TOKEN_ACCOUNTS_INSPECTED = 32`.
+  4. Fetch pre-simulation account data for all candidates in one `getMultipleAccounts` call with `encoding: "base64"`.
+  5. Call `simulateTransaction` requesting the signer account first (post SOL balance) followed by every candidate token account using the standard `accounts: { "encoding": "base64", "addresses": [...] }` config.
+  6. Parse signer lamports and token account states from `result.value.accounts`, then derive per-mint `TokenBalanceDiff { mint, pre_amount, post_amount, delta }` entries with exact signed `i128` delta `post_amount - pre_amount`.
+- Post states worth noting: explicit `null` account entries are treated as closed post balance `0`; unchanged mint totals (`delta == 0`), missing pre/post accounts, mint mismatches between pre/post, and totals that cannot fit `u64` are skipped. Multiple inspected accounts sharing one mint are summed as `i128` before the unchanged check so unchanged accounts still contribute to the per-mint total.
+- Token discovery, pre-fetch failure, malformed/non-SPL account data, and unchanged balances never fail simulation. `getBalance` and `simulateTransaction` failures remain fatal structured RPC errors (`502`/`504`), and no new logging or error path emits `SOLANA_RPC_URL` or account data.
+- `engine/src/main.rs` now assigns `snapshot.token_balance_diffs = result.token_balance_diffs` before `evaluate_risk`, so the existing `RiskTelemetry.token_balance_diffs` (exact decimal-string delta serialization) is populated for mock/live RPC simulations.
+- Fixed JSON-RPC request construction so `params` is emitted as the top-level positional params array (e.g. `[[...], {"encoding":"base64"}]` for `getMultipleAccounts`) rather than double-wrapped; `jsonrpc_request` now accepts the positional params `&Value` directly.
+
+**Verification evidence:**
+
+| Check | Working directory | Command | Result |
+| --- | --- | --- | --- |
+| Engine tests | `engine/` | `cargo test --locked --all-targets` | Pass - 126 tests (lib 21, main 0, decoder 37, json_api 17, risk_engine 43, rpc 8), 0 failed, exit 0 |
+| Engine check | `engine/` | `cargo check --locked --all-targets` | Pass - exit 0 |
+| Forbidden construct scan | repository root | PowerShell `Select-String` over `engine/src/*.rs` for `unsafe`, `.unwrap(`, `.expect(`, `panic!`, `unreachable!`, `todo!`, `unimplemented!` | Pass - 0 matches |
+| Whitespace check | repository root | `git diff --check` | Pass - no output |
+| Out-of-scope dirs unchanged | repository root | `git diff --name-only -- gateway sdk web` | Pass - no output |
+
+**Tests added:**
+
+- `engine/tests/rpc.rs`: `simulate_rpc_derives_token_balance_diffs_for_token_drain` runs a mock RPC token drain with pre amount `1000` and post amount `250`, asserts HTTP 200, exact mint pubkey, `pre_amount = 1000`, `post_amount = 250`, `delta = -750`, JSON `"token_balance_diffs"` and exact negative decimal string `"-750"`, and asserts the mock received `getTokenAccountsByOwner`, `getMultipleAccounts` requesting the token account, and `simulateTransaction` requesting the post token account.
+- `engine/tests/rpc.rs`: `simulate_rpc_skips_short_and_non_spl_token_account_data` returns 200 with empty diffs (field omitted from JSON) for short pre/post data below 72 bytes, non-SPL-owned account data, and valid pre data with truncated post data; no panic and no simulation failure.
+- `engine/src/rpc.rs` unit tests: 72-byte layout parsing and rejection of lengths `0, 1, 31, 32, 63, 64, 71` plus zero mint; malformed base64 and non-SPL owner skipping; inspected-account cap and dedupe; unchanged/missing skip; shared-mint aggregation (`pre 150`, `post 120`, `delta -30`).
+
+**Known limitations / remaining (for next phase):**
+
+- **Live RPC:** no live Devnet/Mainnet RPC smoke test has been executed; all RPC verification uses local mock servers.
+- **Discovery coverage:** candidates come from owner queries and decoded instruction references (destination, spender, authority target, closed-account destination). A token account not owned by the signer and not surfaced in those decoded fields (for example a non-signer source token account not represented in `InstructionSummary`) is not inspected.
+- **Cap behavior:** at most 32 candidate token accounts are inspected per simulation; additional accounts are silently skipped. `getTokenAccountsByOwner` results beyond the cap for the first program can crowd out Token-2022 candidates.
+- **Best-effort token enrichment:** token discovery or pre-account fetch failures yield empty token diffs without failing simulation; only SOL `getBalance` and `simulateTransaction` remain fatal. Token-2022 extension state (transfer fees/hooks/permanent delegate) beyond the base account layout is not parsed.
+- **Branch state:** `feat/sg-m010-2-rpc-token-diffs` is committed locally only per instruction; it is not merged into `main` and not pushed.
 - Existing outstanding items remain: gateway in-memory rate limiting, distributed observability/metrics/tracing, and Dodo Payments test-mode / hosted URL verification.
 
 ## Update protocol
