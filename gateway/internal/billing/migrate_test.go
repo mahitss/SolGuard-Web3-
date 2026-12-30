@@ -152,3 +152,88 @@ func TestEmbeddedBillingMigrationIsIdempotentSQL(t *testing.T) {
 		}
 	}
 }
+
+func TestBillingMigrationsAreStrictlyOrderedAndComplete(t *testing.T) {
+	if len(billingMigrations) != 1 {
+		t.Fatalf("billingMigrations length = %d, want 1", len(billingMigrations))
+	}
+	if billingMigrations[0].version != "001_billing" {
+		t.Fatalf("first migration version = %q, want 001_billing", billingMigrations[0].version)
+	}
+	if billingMigrations[0].sql != migrations.BillingSQL {
+		t.Fatal("first migration SQL does not match embedded migrations.BillingSQL")
+	}
+
+	seen := make(map[string]struct{}, len(billingMigrations))
+	previousVersion := ""
+	for index, migration := range billingMigrations {
+		version := strings.TrimSpace(migration.version)
+		if version == "" {
+			t.Fatalf("migration %d has empty version", index)
+		}
+		if version != migration.version {
+			t.Fatalf("migration %d version %q has surrounding whitespace", index, migration.version)
+		}
+		if _, exists := seen[version]; exists {
+			t.Fatalf("migration %d duplicates version %q", index, version)
+		}
+		if index > 0 && version <= previousVersion {
+			t.Fatalf(
+				"migration %d version %q is not strictly greater than previous %q",
+				index,
+				version,
+				previousVersion,
+			)
+		}
+		if strings.TrimSpace(migration.sql) == "" {
+			t.Fatalf("migration %d (%s) has empty SQL", index, version)
+		}
+		seen[version] = struct{}{}
+		previousVersion = version
+	}
+
+	if solguardBillingMigrationLockID == 0 {
+		t.Fatal("solguardBillingMigrationLockID must be a non-zero fixed int64 key")
+	}
+}
+
+func TestMigrationControlSQLIsParameterized(t *testing.T) {
+	cases := []struct {
+		name     string
+		query    string
+		contains string
+	}{
+		{
+			name:     "advisory lock",
+			query:    advisoryLockSQL,
+			contains: "pg_advisory_xact_lock($1)",
+		},
+		{
+			name:     "applied check",
+			query:    migrationAppliedSQL,
+			contains: "WHERE version = $1",
+		},
+		{
+			name:     "version insert",
+			query:    insertSchemaMigrationSQL,
+			contains: "VALUES ($1)",
+		},
+		{
+			name:     "ledger table",
+			query:    createSchemaMigrationsSQL,
+			contains: "applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()",
+		},
+		{
+			name:     "ledger primary key",
+			query:    createSchemaMigrationsSQL,
+			contains: "version TEXT PRIMARY KEY",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if !strings.Contains(tc.query, tc.contains) {
+				t.Fatalf("SQL %q does not contain %q", tc.query, tc.contains)
+			}
+		})
+	}
+}

@@ -71,6 +71,35 @@ func cleanupIntegrationRows(
 	})
 }
 
+func readSchemaMigration(
+	t *testing.T,
+	ctx context.Context,
+	store *PostgresStore,
+	version string,
+) (int, time.Time) {
+	t.Helper()
+	var count int
+	if err := store.db.QueryRowContext(
+		ctx,
+		`SELECT COUNT(*) FROM schema_migrations WHERE version = $1`,
+		version,
+	).Scan(&count); err != nil {
+		t.Fatalf("count schema_migrations: %v", err)
+	}
+	if count != 1 {
+		return count, time.Time{}
+	}
+	var appliedAt time.Time
+	if err := store.db.QueryRowContext(
+		ctx,
+		`SELECT applied_at FROM schema_migrations WHERE version = $1`,
+		version,
+	).Scan(&appliedAt); err != nil {
+		t.Fatalf("select schema_migrations applied_at: %v", err)
+	}
+	return count, appliedAt
+}
+
 func TestPostgresIntegrationMigrateIsIdempotent(t *testing.T) {
 	store := openIntegrationStore(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -79,8 +108,76 @@ func TestPostgresIntegrationMigrateIsIdempotent(t *testing.T) {
 	if err := store.Migrate(ctx); err != nil {
 		t.Fatalf("first Migrate: %v", err)
 	}
+	firstCount, firstAppliedAt := readSchemaMigration(t, ctx, store, "001_billing")
+	if firstCount != 1 {
+		t.Fatalf("schema_migrations rows after first Migrate = %d, want 1", firstCount)
+	}
+	if firstAppliedAt.IsZero() {
+		t.Fatal("schema_migrations applied_at is zero after first Migrate")
+	}
+
 	if err := store.Migrate(ctx); err != nil {
 		t.Fatalf("second Migrate: %v", err)
+	}
+	secondCount, secondAppliedAt := readSchemaMigration(t, ctx, store, "001_billing")
+	if secondCount != 1 {
+		t.Fatalf("schema_migrations rows after second Migrate = %d, want 1", secondCount)
+	}
+	if !secondAppliedAt.Equal(firstAppliedAt) {
+		t.Fatalf(
+			"schema_migrations applied_at changed across repeat Migrate: first=%s second=%s",
+			firstAppliedAt.Format(time.RFC3339Nano),
+			secondAppliedAt.Format(time.RFC3339Nano),
+		)
+	}
+}
+
+func TestPostgresIntegrationConcurrentMigrateSerializesWithAdvisoryLock(t *testing.T) {
+	store := openIntegrationStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	if err := store.Migrate(ctx); err != nil {
+		t.Fatalf("initial Migrate: %v", err)
+	}
+	// Clear only the ledger row (tables remain) so concurrent replicas race to
+	// re-apply and re-record the migration through the advisory-locked path.
+	if _, err := store.db.ExecContext(
+		ctx,
+		`DELETE FROM schema_migrations WHERE version = $1`,
+		"001_billing",
+	); err != nil {
+		t.Fatalf("reset schema_migrations row: %v", err)
+	}
+
+	const workers = 8
+	start := make(chan struct{})
+	var waitGroup sync.WaitGroup
+	errCh := make(chan error, workers)
+	for range workers {
+		waitGroup.Add(1)
+		go func() {
+			defer waitGroup.Done()
+			<-start
+			errCh <- store.Migrate(ctx)
+		}()
+	}
+	close(start)
+	waitGroup.Wait()
+	close(errCh)
+
+	for err := range errCh {
+		if err != nil {
+			t.Fatalf("concurrent Migrate: %v", err)
+		}
+	}
+
+	count, appliedAt := readSchemaMigration(t, ctx, store, "001_billing")
+	if count != 1 {
+		t.Fatalf("schema_migrations rows after concurrent Migrate = %d, want 1", count)
+	}
+	if appliedAt.IsZero() {
+		t.Fatal("schema_migrations applied_at is zero after concurrent Migrate")
 	}
 }
 

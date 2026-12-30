@@ -34,6 +34,7 @@ This ledger records milestone decisions, status, and verification evidence under
 | SG-M011.2 | Durable Billing Store Abstraction, Optional PostgreSQL Persistence & Authenticated Entitlement Status | Complete (fast-forward merged into `main` at `1f6f4c1` and pushed to `origin/main`) |
 | SG-M012.1 | Tier-Aware Gateway Rate Limits, SDK `billingStatus()` & Live Console Plan Lookup | Complete (fast-forward merged into `main` at `8990498` and pushed to `origin/main`) |
 | SG-M013.1 | Merge SG-M012.1 + Embedded Idempotent Billing Migration, Opt-In `AUTO_MIGRATE` & Build-Tagged PostgreSQL Integration Suite | Complete (fast-forward merged into `main` at `1296e68` and pushed to `origin/main`) |
+| SG-M013.2 | Merge SG-M013.1 + PostgreSQL Advisory Lock & `schema_migrations` Ledger + GitHub Actions CI with Live Postgres | Complete locally on `feat/sg-m013-2-migrations-and-ci` (not merged or pushed) |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 
@@ -1433,6 +1434,75 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 - **Startup concurrency:** `AUTO_MIGRATE` runs once per gateway process at startup; concurrent replica startups rely on `CREATE TABLE IF NOT EXISTS`, and there is no advisory lock or schema version ledger yet.
 - **Cloud deployment validation:** Render/cloud first-boot `AUTO_MIGRATE=true` behavior, hosted PostgreSQL connectivity, and v0.2.0 release validation remain pending.
 - **Branch state:** `feat/sg-m013-1-postgres-migrations` was fast-forward merged into `main` at `1296e68`, and `main` was pushed to `origin/main`.
+
+## SG-M013.2 - Merge SG-M013.1 + PostgreSQL Advisory Lock & `schema_migrations` Ledger + GitHub Actions CI with Live Postgres
+
+**Status:** Complete locally on `feat/sg-m013-2-migrations-and-ci` (not merged or pushed)
+
+**Date:** 2026-12-31
+
+**Base:** SG-M013.1 was already fast-forward merged into `main` at `1296e68` and pushed to `origin/main` (ledger update at `170abc4`). Created `feat/sg-m013-2-migrations-and-ci` from `main` at `170abc4`.
+
+**Scope:** `gateway/internal/billing/migrate.go`, `gateway/internal/billing/migrate_test.go`, `gateway/internal/billing/postgres_integration_test.go`, `.github/workflows/ci.yml`, and `docs/ENGINEERING_LEDGER.md`. `engine/`, `sdk/`, and `web/` were not modified. No new Go modules, Rust crates, or npm packages were added.
+
+**Delivered - advisory lock and version ledger:**
+
+- Fixed int64 advisory lock key `solguardBillingMigrationLockID = int64(0x53474D3031)` (ASCII `SGM01`), documented as stable across releases.
+- `(*PostgresStore).Migrate(ctx)` now runs inside the existing 10-second derived transaction context and:
+  - acquires `SELECT pg_advisory_xact_lock($1)` with the fixed lock key so concurrent replicas serialize startup;
+  - ensures `schema_migrations` exists with `CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`;
+  - iterates the ordered, append-only `billingMigrations` slice (`001_billing` -> embedded `migrations.BillingSQL`);
+  - checks whether each version is already recorded with parameterized `SELECT EXISTS (... WHERE version = $1)`;
+  - skips recorded versions, otherwise applies the embedded SQL and inserts the version with parameterized `INSERT INTO schema_migrations (version) VALUES ($1)` in the same transaction;
+  - commits only when all pending migrations and ledger inserts succeed. Transaction-scoped advisory lock releases automatically on commit or rollback.
+- All SQL execution/commit errors remain mapped to sanitized sentinel errors (`ErrDatabaseUnavailable`, wrapped as `ErrMigrationFailed` at startup); `DATABASE_URL`, credentials, and raw driver diagnostics are never logged or returned.
+
+**Delivered - CI workflow (`.github/workflows/ci.yml`):**
+
+- Triggers: push to `main`, pull requests, and manual dispatch; top-level permissions limited to `contents: read`.
+- `engine`: Rust toolchain, `cargo check --locked --all-targets`, and `cargo test --locked --all-targets`.
+- `gateway`: Go toolchain from `gateway/go.mod`, `postgres:16-alpine` service on port 5432 with `pg_isready` healthcheck and ephemeral CI-only credentials; runs `go test -count=1 -v ./...`, `go vet ./...`, and `go test -tags=integration -count=1 -v ./internal/billing`. `TEST_DATABASE_URL` is scoped only to the integration test step.
+- `sdk`: pnpm/Node setup, frozen-lockfile workspace install, `pnpm typecheck`, and `pnpm test` in `sdk/`.
+- `web`: pnpm/Node setup, frozen-lockfile workspace install, `pnpm typecheck`, `pnpm build`, Playwright Chromium install (`pnpm exec playwright install --with-deps chromium`), and `pnpm test:e2e` in `web/`.
+
+**Tests added/updated:**
+
+- `gateway/internal/billing/migrate_test.go`:
+  - `TestBillingMigrationsAreStrictlyOrderedAndComplete`: verifies non-empty unique strictly increasing versions, `001_billing` mapping to `migrations.BillingSQL`, and non-zero fixed advisory lock key.
+  - `TestMigrationControlSQLIsParameterized`: verifies advisory lock `$1`, `schema_migrations` table columns, `WHERE version = $1`, and `VALUES ($1)`.
+  - Existing `AUTO_MIGRATE` parsing, `MigrateStore` no-op/error-sanitization, nil-store, and embedded SQL idempotency tests remain.
+- `gateway/internal/billing/postgres_integration_test.go`:
+  - `TestPostgresIntegrationMigrateIsIdempotent` now asserts exactly one `schema_migrations` row for `001_billing` with non-zero `applied_at` after the first migration, and that count stays 1 and `applied_at` is unchanged after the second `Migrate(ctx)`.
+  - Added `TestPostgresIntegrationConcurrentMigrateSerializesWithAdvisoryLock`: clears only the `001_billing` ledger row, starts 8 concurrent `Migrate(ctx)` calls, and asserts all succeed with exactly one restored ledger row.
+  - Existing concurrent `RecordEvent`, atomic/idempotent `RecordEventWithEntitlement`, and entitlement fallback/transition tests remain.
+
+**Verification evidence:**
+
+| Check | Working directory | Command | Result |
+| --- | --- | --- | --- |
+| Gateway tests | `gateway/` | `go test -count=1 -v ./...` | Pass - all 6 packages, 0 failures, exit 0 |
+| Integration test compile | `gateway/` | `go test -tags=integration -c ./internal/billing` | Pass - `billing.test.exe` compiled and removed |
+| Go static analysis | `gateway/` | `go vet ./...` | Pass - exit 0, no output |
+| Go static analysis with tag | `gateway/` | `go vet -tags=integration ./...` | Pass - exit 0, no output |
+| Live PostgreSQL integration run | `gateway/` | `go test -tags=integration -count=1 -v ./internal/billing` with local Docker `postgres:16-alpine` and `TEST_DATABASE_URL` | Pass - all 5 PostgreSQL integration tests plus unit tests, exit 0 |
+| YAML validation | repository root | Python `yaml.safe_load('.github/workflows/ci.yml')` | Pass - parsed jobs engine/gateway/sdk/web, expected commands and permissions |
+| Scope check | repository root | `git diff --name-only` | Only `gateway/`, `.github/workflows/ci.yml`, and this ledger changed; `engine/`, `sdk/`, `web/` untouched |
+| Diff hygiene | repository root | `git diff --check` | Pass - no whitespace errors |
+| Secret scan | repository root | review of changed files | No real `DATABASE_URL`/`TEST_DATABASE_URL`/Dodo credentials; CI uses throwaway local Postgres credentials only |
+
+**Security checks:**
+
+- Parameterized SQL (`$1`) for advisory lock key, version existence check, and ledger insert.
+- Advisory lock is transaction-scoped, so it is released on commit, rollback, or connection loss.
+- Migration/driver errors remain sanitized; no connection URL, password, or raw driver message is logged/returned.
+- CI `TEST_DATABASE_URL` is supplied only to the integration test step and uses ephemeral local service credentials; workflow permissions are `contents: read`.
+
+**Known limitations / remaining (for SG-M013.3 / v0.2.0):**
+
+- **Cloud deployment validation:** Render/cloud first-boot `AUTO_MIGRATE=true` behavior with managed PostgreSQL, service networking, and hosted CI workflow execution remain unverified until pushed and run on GitHub Actions.
+- **Single embedded migration:** `billingMigrations` currently contains only `001_billing`; future schema changes must append ordered version entries and corresponding embedded SQL files.
+- **Migration timeout:** The migration transaction remains bounded at 10 seconds; a future long-running migration may need a configurable timeout.
+- **Local branch state:** `feat/sg-m013-2-migrations-and-ci` is committed locally only; it has not been merged into `main` or pushed to `origin`.
 
 ## Update protocol
 
