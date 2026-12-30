@@ -32,8 +32,8 @@ This ledger records milestone decisions, status, and verification evidence under
 | SG-M010.2 | RPC-Derived SPL Token Balance Diffs | Complete (fast-forward merged into `main` at `2478767` and pushed to `origin/main`) |
 | SG-M011.1 | Merge SG-M010.2 + Dodo Payments Test-Mode Webhook (HMAC-SHA256, Idempotent In-Memory Events) & Pricing/Upgrade UI | Complete (fast-forward merged into `main` at `ac71d0c` and pushed to `origin/main`) |
 | SG-M011.2 | Durable Billing Store Abstraction, Optional PostgreSQL Persistence & Authenticated Entitlement Status | Complete (fast-forward merged into `main` at `1f6f4c1` and pushed to `origin/main`) |
-| SG-M012.1 | Tier-Aware Gateway Rate Limits, SDK `billingStatus()` & Live Console Plan Lookup | Complete (fast-forward merged into local `main` at `8990498`; not pushed) |
-| SG-M013.1 | Merge SG-M012.1 + Embedded Idempotent Billing Migration, Opt-In `AUTO_MIGRATE` & Build-Tagged PostgreSQL Integration Suite | Complete locally on `feat/sg-m013-1-postgres-migrations` (not merged or pushed) |
+| SG-M012.1 | Tier-Aware Gateway Rate Limits, SDK `billingStatus()` & Live Console Plan Lookup | Complete (fast-forward merged into `main` at `8990498` and pushed to `origin/main`) |
+| SG-M013.1 | Merge SG-M012.1 + Embedded Idempotent Billing Migration, Opt-In `AUTO_MIGRATE` & Build-Tagged PostgreSQL Integration Suite | Complete (fast-forward merged into `main` at `1296e68` and pushed to `origin/main`) |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 
@@ -1307,7 +1307,7 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 
 ## SG-M012.1 - Tier-Aware Gateway Rate Limits, SDK `billingStatus()` & Live Console Plan Lookup
 
-**Status:** Complete (fast-forward merged into local `main` at `8990498`; not pushed)
+**Status:** Complete (fast-forward merged into `main` at `8990498` and pushed to `origin/main`)
 
 **Date:** 2026-12-30
 
@@ -1364,7 +1364,7 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 
 **Known limitations / remaining (for next phase):**
 
-- **Local branch state:** `feat/sg-m012-1-entitlement-enforcement` was fast-forward merged into local `main` at `8990498`; neither `main` nor the feature branch has been pushed to `origin` yet.
+- **Local branch state:** `feat/sg-m012-1-entitlement-enforcement` was fast-forward merged into `main` at `8990498`, and `main` was pushed to `origin/main` with SG-M013.1.
 - **Pro limit scope:** Tier-aware rate limiting applies only to `POST /v1/simulate` and `POST /v1/decode-evaluate`; `/v1/billing/status` and webhook routes continue to use the default limiter.
 - **In-memory limiter state:** Limits remain per gateway process; multi-replica quota coordination is not implemented.
 - **No live Dodo/PostgreSQL verification:** Pro entitlement lookups are exercised with `MemoryStore` and a failing-store stub, not a live PostgreSQL/Dodo environment.
@@ -1372,11 +1372,11 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 
 ## SG-M013.1 - Merge SG-M012.1 + Embedded Idempotent Billing Migration, Opt-In `AUTO_MIGRATE` & Build-Tagged PostgreSQL Integration Suite
 
-**Status:** Complete locally on `feat/sg-m013-1-postgres-migrations` (not merged or pushed)
+**Status:** Complete (fast-forward merged into `main` at `1296e68` and pushed to `origin/main`)
 
 **Date:** 2026-12-30
 
-**Base:** Fast-forward merged SG-M012.1 into local `main` at `8990498`, then created `feat/sg-m013-1-postgres-migrations` from that commit.
+**Base:** Fast-forward merged SG-M012.1 into `main` at `8990498`, then created `feat/sg-m013-1-postgres-migrations` from that commit.
 
 **Scope:** `gateway/migrations/001_billing.sql`, `gateway/migrations/embed.go` (new), `gateway/internal/billing/migrate.go` (new), `gateway/internal/billing/migrate_test.go` (new), `gateway/internal/billing/postgres_integration_test.go` (new), `gateway/main.go`, `.env.example`, and `docs/ENGINEERING_LEDGER.md`. `engine/`, `sdk/`, and `web/` were not modified. No new Go modules, Rust crates, or npm packages were added.
 
@@ -1432,7 +1432,7 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 - **Single embedded migration:** Only `001_billing.sql` is embedded; future schema changes will need additional ordered/idempotent migration files and migration tracking before multi-step upgrades.
 - **Startup concurrency:** `AUTO_MIGRATE` runs once per gateway process at startup; concurrent replica startups rely on `CREATE TABLE IF NOT EXISTS`, and there is no advisory lock or schema version ledger yet.
 - **Cloud deployment validation:** Render/cloud first-boot `AUTO_MIGRATE=true` behavior, hosted PostgreSQL connectivity, and v0.2.0 release validation remain pending.
-- **Local branch state:** `feat/sg-m013-1-postgres-migrations` is committed locally only; it has not been merged into `main` or pushed to `origin`.
+- **Branch state:** `feat/sg-m013-1-postgres-migrations` was fast-forward merged into `main` at `1296e68`, and `main` was pushed to `origin/main`.
 
 ## Update protocol
 
