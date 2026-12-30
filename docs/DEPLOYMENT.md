@@ -97,12 +97,26 @@ Render injects `PORT` (default `10000`) automatically. Optional tuning variables
 | `RATE_LIMIT_REQUESTS` | `60` | Positive integer requests per client key per window. |
 | `RATE_LIMIT_WINDOW` | `60s` | Positive Go duration string (`60s`, `1m`). |
 | `ENGINE_TIMEOUT` | `5s` | Positive Go duration for gateway-to-engine calls. Keep it below the gateway's 15 s server write timeout. Raising it does not make a ~1 min Render cold start fit in a browser request; warm the services instead. |
+| `PRO_RATE_LIMIT_REQUESTS` | `300` | Positive request limit per window for active Pro accounts identified by `X-Account-ID`; other accounts use `RATE_LIMIT_REQUESTS`. |
+| `AUTO_MIGRATE` | `false` | Accepts `true`/`false`/`1`/`0`; when `true` and `DATABASE_URL` is set, runs the embedded idempotent billing migrations with a PostgreSQL advisory lock and `schema_migrations` ledger before serving. |
+| `METRICS_AUTH_TOKEN` | empty (metrics open) | Optional token protecting `GET /metrics`. When set, requires `Authorization: Bearer <token>` or `X-Metrics-Token: <token>`; missing/invalid tokens return `401` before rendering. Compared in constant time; never logged or emitted. |
+
+### Database — Supabase / Neon PostgreSQL (`DATABASE_URL`, `AUTO_MIGRATE`)
+
+The gateway supports an optional PostgreSQL-compatible billing store for durable webhook event deduplication and Free/Pro entitlements. Supabase and Neon both provide PostgreSQL connection strings compatible with `DATABASE_URL`.
+
+1. Create a PostgreSQL database in Supabase or Neon and copy its connection string (never commit it).
+2. Set `DATABASE_URL` to that connection string on `solguard-gateway` (sync: false in `render.yaml`; enter in the Render Dashboard).
+3. Set `AUTO_MIGRATE=true` on `solguard-gateway` so the gateway applies the embedded idempotent `001_billing` migration inside an advisory-locked transaction at startup, then records it in `schema_migrations`.
+4. With `DATABASE_URL` set, `POST /webhooks/dodo` deduplicates event IDs and `GET /v1/billing/status?account_id=...` reads persistent entitlements. Without it, the gateway falls back to the in-memory store and local development works unchanged.
+5. Never put `DATABASE_URL`, `DODO_PAYMENTS_WEBHOOK_SECRET`, `ENGINE_AUTH_TOKEN`, `SOLANA_RPC_URL`, or `METRICS_AUTH_TOKEN` in any `NEXT_PUBLIC_*` variable.
 
 ### Vercel — `web/`
 
 | Variable | Example | Environment | Notes |
 | --- | --- | --- | --- |
 | `NEXT_PUBLIC_GATEWAY_URL` | `https://solguard-gateway.onrender.com` | Production (and Preview only if intended) | Public gateway base URL. Set **before** building; inlined at build time, so changes need a redeploy. No secrets belong in Vercel env vars for this app. |
+| `NEXT_PUBLIC_DODO_CHECKOUT_URL` | `https://test.dodopayments.com/...` | Production (and Preview only if intended) | Optional public Dodo Payments test-mode checkout URL rendered by the Plans & Billing section. Public link only; never put `DODO_PAYMENTS_API_KEY` or webhook secrets here. |
 
 ### CORS wiring checklist
 
@@ -317,6 +331,38 @@ Expected `204 No Content` with `Access-Control-Allow-Origin` equal to that exact
 3. If gateway auth is enabled, enter the raw API key in the optional password field ("Optional — memory only, never stored.") and run again.
 4. Confirm a risk report renders and the gateway logs show JSON access lines (`method`, `path`, `status`, `duration_ms`, `request_id`) with no API keys, headers, or request bodies.
 
+### 5.8 Smoke-script verification and metrics gating
+
+Run the full 6-check smoke harness against the live gateway URL. The script never prints or logs your API key or metrics token.
+
+**PowerShell (Windows):**
+
+```pwsh
+./scripts/smoke.ps1 -GatewayUrl https://solguard-gateway.onrender.com -ApiKey "<raw-api-key>" -MetricsToken "<metrics-token>"
+```
+
+**POSIX (Linux/macOS/CI):**
+
+```sh
+./scripts/smoke.sh --gateway-url https://solguard-gateway.onrender.com --api-key "<raw-api-key>" --metrics-token "<metrics-token>"
+```
+
+**Metrics 401 gating (when `METRICS_AUTH_TOKEN` is set):**
+
+Confirm `GET /metrics` returns `401` without the token, and `200` with it:
+
+```sh
+# Without token -> expect 401
+curl -s -o /dev/null -w "%{http_code}\n" https://solguard-gateway.onrender.com/metrics
+
+# With token -> expect 200
+curl -s -o /dev/null -w "%{http_code}\n" \
+  -H "X-Metrics-Token: <metrics-token>" \
+  https://solguard-gateway.onrender.com/metrics
+```
+
+Expected: first call `401`, second call `200`. The `401` response includes `WWW-Authenticate: Bearer realm="metrics"` and never reveals the token.
+
 ---
 
 ## 6. Troubleshooting
@@ -345,6 +391,7 @@ Expected `204 No Content` with `Access-Control-Allow-Origin` equal to that exact
 - Only SHA-256 digests are stored in `API_KEYS_SHA256`; raw keys belong in a password manager and, transiently, in the console's in-memory field. `ENGINE_AUTH_TOKEN` is a static shared secret stored only in Render's environment and, transiently, in the deploying shell; it is compared in constant time by the engine.
 - Neither service logs `ENGINE_AUTH_TOKEN` or `X-Engine-Token`; the gateway attaches `X-Engine-Token` only on engine POST calls and never on `GET /health`.
 - Both platforms terminate HTTPS. Always call the gateway over `https://`; `X-API-Key` and `X-Engine-Token` are plain request headers whose confidentiality depends on TLS.
+- Never place `DODO_PAYMENTS_WEBHOOK_SECRET`, `ENGINE_AUTH_TOKEN`, `DATABASE_URL`, `SOLANA_RPC_URL`, `METRICS_AUTH_TOKEN`, or `API_KEYS_SHA256` in any `NEXT_PUBLIC_*` variable. `NEXT_PUBLIC_GATEWAY_URL` and `NEXT_PUBLIC_DODO_CHECKOUT_URL` are public build-time values inlined into the browser bundle; secrets must stay in Render (`sync: false`) or your local shell only.
 - Free-plan caveat: the engine is publicly reachable because Render private services are not free. `ENGINE_AUTH_TOKEN` protects engine POST routes, but it is a shared static secret with no per-caller identity, audit trail, or rate limit. Do not send sensitive data through this release-candidate setup; move the engine to a paid private service for a hardened deployment.
 - Gateway logs are stdout JSON lines (`method`, `path`, `status`, `duration_ms`, `request_id`) and exclude headers, API keys, engine tokens, and bodies.
 - **Cleanup:** suspend or delete the Render Blueprint services and the Vercel project when finished so they stop consuming free hours. Rotate any raw key or engine token ever pasted into a shared terminal or chat.

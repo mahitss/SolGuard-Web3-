@@ -38,6 +38,7 @@ This ledger records milestone decisions, status, and verification evidence under
 | SG-M014.1 | Zero-Dependency Prometheus `/metrics` Endpoint & Optional `METRICS_AUTH_TOKEN` | Complete (fast-forward merged into `main` at `aa0534d` and pushed to `origin/main`) |
 | SG-M015.1 | Merge SG-M014.1 + Release Hygiene, v0.2.0-rc1 Manifest Sync & Smoke-Test Harness | Complete (fast-forward merged into `main` at `652e157`) |
 | SG-M015.2 | POSIX Smoke Script (`scripts/smoke.sh`) & CI Smoke Gate | Complete (fast-forward merged into `main` at `f7b5a19` and pushed to `origin/main`) |
+| SG-M016.1 | CHANGELOG.md, v0.2.0-rc1 Release Notes & Hosted Deployment Checklist | Complete (local commit on `feat/sg-m016-1-release-notes`; pending merge/push/tag) |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 
@@ -1683,6 +1684,51 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 
 - `v0.2.0-rc1` has not been tagged; SG-M015.2 remains local on `feat/sg-m015-2-ci-smoke-gate`.
 - CI smoke job is not yet executed on GitHub Actions (hosted CI evidence pending workflow run on pushed `main`).
+- Live Render/Vercel deployment smoke testing and Devnet/Mainnet RPC smoke testing remain pending.
+
+## SG-M016.1 - CHANGELOG.md, v0.2.0-rc1 Release Notes & Hosted Deployment Checklist
+
+**Status:** Complete (local commit on `feat/sg-m016-1-release-notes`; pending merge/push/tag)
+
+**Date:** 2026-12-31
+
+**Base:** Verified SG-M015.2 (`f7b5a19`) is an ancestor of local `main` and created `feat/sg-m016-1-release-notes` from `main` at `3449f8f`.
+
+**Scope:** `CHANGELOG.md` (new), `docs/DEPLOYMENT.md`, and `docs/ENGINEERING_LEDGER.md`. No changes under `engine/`, `gateway/`, `sdk/`, or `web/`. Zero new dependencies.
+
+**Delivered - `CHANGELOG.md`:**
+
+- Keep-a-Changelog format covering v0.1.0 → v0.2.0-rc1 with exact milestones (SG-M001 through SG-M015.2).
+- v0.2.0-rc1 highlights: decoder/LUT/Token-2022/RPC diffs, billing/PostgreSQL/advisory-locked migrations, tier-aware rate limits, Prometheus `/metrics`, SDK `billingStatus()`, web Plans & Billing UI, Playwright E2E, PowerShell/POSIX smoke harnesses, 5-job CI.
+- Breaking changes: none.
+- Security controls: constant-time token comparison, fixed low-cardinality metric labels, `sync: false` secrets, no secrets in `NEXT_PUBLIC_*`.
+- Exact test totals: Engine 126/126, Gateway 115 top-level / 256 including subtests across 6 packages + 5/5 live PostgreSQL integration, SDK 29/29, Web 18/18 Playwright E2E.
+
+**Delivered - `docs/DEPLOYMENT.md` (expanded runbook):**
+
+- Database section: Supabase / Neon PostgreSQL with `DATABASE_URL` + `AUTO_MIGRATE=true` (advisory-locked embedded `001_billing` migration + `schema_migrations` ledger).
+- Backend (`render.yaml`): `solguard-engine` (`ENGINE_AUTH_TOKEN`, `SOLANA_RPC_URL`) and `solguard-gateway` (`ENGINE_URL`, `ENGINE_AUTH_TOKEN`, `ALLOWED_ORIGIN`, `API_KEYS_SHA256`, `DATABASE_URL`, `AUTO_MIGRATE`, `DODO_PAYMENTS_WEBHOOK_SECRET`, `PRO_RATE_LIMIT_REQUESTS`, `METRICS_AUTH_TOKEN`).
+- Frontend (Vercel): `web/` root directory, `NEXT_PUBLIC_GATEWAY_URL`, optional `NEXT_PUBLIC_DODO_CHECKOUT_URL`.
+- Post-deploy verification: run `scripts/smoke.ps1` / `scripts/smoke.sh` against the live gateway URL; verify `GET /metrics` returns `401` without the metrics token and `200` with it.
+- Security warnings: never place `DODO_PAYMENTS_WEBHOOK_SECRET`, `ENGINE_AUTH_TOKEN`, `DATABASE_URL`, `SOLANA_RPC_URL`, or `METRICS_AUTH_TOKEN` in any `NEXT_PUBLIC_*` variable.
+
+**Verification evidence:**
+
+| Check | Working directory | Command | Result |
+| --- | --- | --- | --- |
+| Secret-pattern scan | repository root | `Select-String` across `CHANGELOG.md` and `docs/DEPLOYMENT.md` | Pass - only placeholder tokens; no real credentials |
+| Diff hygiene | repository root | `git diff --check` | Pass - no whitespace errors |
+
+**Security checks:**
+
+- No real credentials, API keys, webhook secrets, tokens, or `DATABASE_URL` values in `CHANGELOG.md` or `docs/DEPLOYMENT.md`; only placeholder examples.
+- Explicit warnings that `DODO_PAYMENTS_WEBHOOK_SECRET`, `ENGINE_AUTH_TOKEN`, `DATABASE_URL`, `SOLANA_RPC_URL`, and `METRICS_AUTH_TOKEN` must never be placed in `NEXT_PUBLIC_*`.
+- `render.yaml`/`docker-compose.yml` secret vars remain `sync: false` or empty-shell pass-throughs.
+
+**Known limitations / remaining:**
+
+- `v0.2.0-rc1` has not been tagged; SG-M016.1 remains local on `feat/sg-m016-1-release-notes`.
+- Hosted CI smoke job execution on pushed `main` remains pending.
 - Live Render/Vercel deployment smoke testing and Devnet/Mainnet RPC smoke testing remain pending.
 
 ## Update protocol
