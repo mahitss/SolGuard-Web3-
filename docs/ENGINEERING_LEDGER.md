@@ -28,7 +28,8 @@ This ledger records milestone decisions, status, and verification evidence under
 | SG-M008.2 | Merge SG-M008.1 + Additive RiskReport Telemetry & Balance Diff / CPI Inspector UI | Complete (fast-forward merged into local `main` at `4be27e2`) |
 | SG-M009.1 | Merge SG-M008.2 + v0 Address Lookup Table Resolution via RPC (`getMultipleAccounts`) | Complete (fast-forward merged into `main` at `b029402` and pushed) |
 | SG-M009.2 | Merge SG-M009.1 + LUT Account Type Validation & Playwright Browser E2E Suite | Complete (fast-forward merged into `main` at `564cafd` and pushed; ledger update at `abdd149`) |
-| SG-M010.1 | Deactivated LUT Rejection, Token-2022 Sensitive-Action Rule, Optional Token Balance Diffs & UI | Complete locally on `feat/sg-m010-1-token-diffs-and-lut` (not merged or pushed) |
+| SG-M010.1 | Deactivated LUT Rejection, Token-2022 Sensitive-Action Rule, Optional Token Balance Diffs & UI | Complete (fast-forward merged into `main` at `1029f20`; pushed to `origin/main` as part of SG-M010.2 at `2478767`) |
+| SG-M010.2 | RPC-Derived SPL Token Balance Diffs | Complete (fast-forward merged into `main` at `2478767` and pushed to `origin/main`) |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 

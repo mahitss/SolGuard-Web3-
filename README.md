@@ -1,10 +1,10 @@
 # SolGuard
 
-**Status: Release Candidate `v0.1.0-rc1` (tagged on `main` at `6bf060e`)**
+**Status: Release Candidate `v0.1.0-rc1` (tagged on `main` at `6bf060e`), with post-RC milestones through SG-M010.2 merged and pushed on `main`**
 
 SolGuard is a Solana transaction security toolkit: a deterministic Rust risk-scoring engine, a Go API gateway, a typed TypeScript SDK, and a Next.js console for evaluating decoded transaction snapshots or raw legacy and versioned v0 Solana transactions.
 
-> This is a **release candidate / demo-ready local stack**. No live Solana RPC or `litesvm` simulation is wired in yet; the engine evaluates deterministic snapshots and wire-byte-derived snapshots only. Hosted deployment manifests exist, but a live cloud deployment has not yet been executed and verified.
+> This is a **release candidate / demo-ready stack**. Optional Solana JSON-RPC simulation is wired behind `SOLANA_RPC_URL` and `simulate_rpc` (SOL balances, v0 lookup-table resolution, nested CPI extraction, and SPL token balance diffs), but there is no `litesvm` execution, no live cloud deployment smoke test, and no live Devnet/Mainnet RPC smoke test recorded yet.
 
 ## Monorepo layout
 
@@ -30,18 +30,19 @@ SolGuard(Web3)/
 
 | Component | Capabilities | Local check |
 | --- | --- | --- |
-| `engine/` | Deterministic 5-rule risk engine (score 0–100, severity `Safe` / `Caution` / `CriticalBlock`), bounds-checked legacy and versioned v0 Solana transaction decoder (v0 static-key instructions decoded; LUT-backed account references return `unresolved_lookup_account`), local HTTP server: `GET /health`, `POST /evaluate`, `POST /decode-evaluate`, optional `ENGINE_AUTH_TOKEN` / `X-Engine-Token` auth on POST routes | `cargo test --locked --all-targets` |
+| `engine/` | Deterministic 8-rule risk engine (score 0–100, severity `Safe` / `Caution` / `CriticalBlock`), bounds-checked legacy and versioned v0 Solana transaction decoder, Token-2022 instruction recognition and sensitive-action rule, optional RPC enrichment (`simulate_rpc`) for v0 lookup-table resolution (`getMultipleAccounts` with account-type/deactivation validation), pre/post SOL balances, nested CPI extraction, and SPL token balance diffs, local HTTP server: `GET /health`, `POST /evaluate`, `POST /decode-evaluate`, optional `ENGINE_AUTH_TOKEN` / `X-Engine-Token` auth on POST routes | `cargo test --locked --all-targets` |
 | `gateway/` | `GET /health` with engine probe, `POST /v1/simulate`, `POST /v1/decode-evaluate`, optional `X-API-Key` auth via SHA-256 digests, optional `ENGINE_AUTH_TOKEN` sent as `X-Engine-Token` on engine POST calls only, exact-match CORS, in-memory per-client rate limiting, `X-Request-ID` on every response, JSON access logs without keys/tokens/headers/bodies | `go test -count=1 -v ./...`, `go vet ./...` |
-| `sdk/` | Typed `SolGuardClient` (`health`, `simulate`, `decodeEvaluate`), structured `SolGuardApiError`, optional `apiKey` sent as `X-API-Key` on POST routes only (never `/health`), default 10 s timeout | `pnpm --filter @solguard/sdk test` |
-| `web/` | Next.js console with JSON snapshot and raw base64 transaction modes, presets, risk report panel, optional in-memory-only API key field, 8 s client timeout, `NEXT_PUBLIC_GATEWAY_URL` configuration | `pnpm --filter @solguard/web typecheck`, `pnpm --filter @solguard/web build` |
+| `sdk/` | Typed `SolGuardClient` (`health`, `simulate`, `decodeEvaluate`), optional `simulateRpc` on decode requests, typed `RiskReport` telemetry including `token_balance_diffs`, `SolGuardApiError`, optional `apiKey` sent as `X-API-Key` on POST routes only (never `/health`), default 10 s timeout | `pnpm --filter @solguard/sdk test` |
+| `web/` | Next.js console with JSON snapshot and raw base64 transaction modes, presets, honest-UX `simulate_rpc` controls, risk report panel with telemetry (SOL delta, token balance diffs, CPI chips), optional in-memory-only API key field, 8 s client timeout, `NEXT_PUBLIC_GATEWAY_URL` configuration | `pnpm --filter @solguard/web typecheck`, `pnpm --filter @solguard/web build`, `pnpm --filter @solguard/web test:e2e` (after build) |
 | Docker | Multi-stage non-root (`10001:10001`) images for engine and gateway; compose exposes only the gateway on `8080:8080` | `docker compose build` (optional) |
 
 ### Intentionally not implemented yet
 
-- Live Solana RPC calls (Helius/Alchemy), `litesvm` execution, or live account state. Versioned v0 messages are decoded structurally, but Address Lookup Table contents are not loaded, so instructions referencing lookup-table accounts return `unresolved_lookup_account` until live table resolution is wired in.
+- `litesvm` execution and live account state beyond the optional JSON-RPC simulation adapter. No live Devnet/Mainnet RPC smoke test or hosted deployment URL smoke test has been executed and recorded.
+- Token-2022 extension state (transfer hooks, permanent delegates, transfer fees) beyond the base SPL token account layout, and full token-account discovery beyond the documented signer/reference 32-account cap.
 - PostgreSQL persistence and Dodo Payments / webhook billing.
 - OAuth/JWT, per-key quotas or audit identity, key-rotation tooling, distributed rate limiting, or metrics/tracing dashboards.
-- Automated browser end-to-end tests.
+- Firefox/WebKit browser E2E projects or real mobile-device testing (Playwright currently covers Chromium desktop and Pixel 5 emulation).
 
 ## Quick start (local)
 
@@ -88,13 +89,21 @@ The console's optional API key field is memory-only for the current tab and is n
 | Engine | `engine/` | `cargo test --locked --all-targets` |
 | Gateway | `gateway/` | `go test -count=1 -v ./...` |
 | Gateway static analysis | `gateway/` | `go vet ./...` |
-| SDK typecheck + tests | `sdk/` | `pnpm test` (builds, then runs 20 unit tests) |
+| SDK typecheck + tests | `sdk/` | `pnpm test` (builds, then runs 25 unit tests) |
 | SDK / web typecheck | repository root | `pnpm typecheck` |
 | Web production build | repository root | `pnpm build` |
+| Playwright browser E2E | `web/` | `pnpm test:e2e` (after `pnpm build`) |
 
-Latest recorded local evidence (SG-M005.2, unchanged by SG-M006.1): engine 62 tests pass, gateway 64 tests + 64 subtests pass with clean `go vet`, SDK 20/20 tests pass, web typecheck and production build pass. See [`docs/ENGINEERING_LEDGER.md`](docs/ENGINEERING_LEDGER.md).
+Latest recorded local evidence: SG-M010.2 engine 126 tests pass with a clean forbidden-construct scan; SG-M010.1 recorded SDK 25/25 tests passing, web typecheck and production build passing, and Playwright 12/12 tests passing; gateway tests and `go vet` passed in the recorded SG-M005.2 baseline. See [`docs/ENGINEERING_LEDGER.md`](docs/ENGINEERING_LEDGER.md).
 
 ## Configuration
+
+### Engine environment variables
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `SOLANA_RPC_URL` | empty (RPC disabled) | Optional Solana JSON-RPC endpoint used only when `simulate_rpc: true` on `POST /decode-evaluate`. Enables lookup-table resolution, SOL balance enrichment, CPI extraction, and SPL token balance diffs. Never logged or echoed in errors. |
+| `ENGINE_AUTH_TOKEN` | empty (auth off) | Optional shared token required via `X-Engine-Token` on engine `POST` routes. |
 
 ### Gateway environment variables
 
