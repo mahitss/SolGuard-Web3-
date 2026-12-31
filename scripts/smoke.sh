@@ -118,14 +118,18 @@ http_do() {
     local body="$3"
     local tmp_body
     tmp_body="$(mktemp)"
-    # shellcheck disable=SC2086
+    local -a body_args=()
+    if [ -n "$body" ]; then
+        body_args=(-H "Content-Type: application/json" --data-binary "$body")
+    fi
     local code
     code="$(curl -s -o "$tmp_body" -w "%{http_code}" \
         -X "$method" \
         --connect-timeout 10 \
         --max-time 30 \
-        "${api_headers[@]}" \
-        "${metrics_headers[@]}" \
+        ${api_headers[@]+"${api_headers[@]}"} \
+        ${metrics_headers[@]+"${metrics_headers[@]}"} \
+        ${body_args[@]+"${body_args[@]}"} \
         "${gateway_url}${path}" 2>/dev/null)" || code="000"
     RESPONSE_CODE="$code"
     RESPONSE_BODY="$(cat "$tmp_body")"
