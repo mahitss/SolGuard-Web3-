@@ -6,6 +6,21 @@ export const metadata: Metadata = {
   title: "SolGuard — Solana Transaction Simulator & Security Firewall",
   description:
     "Simulate every Solana transaction before you sign. Decode v0 and legacy wire transactions with LUT resolution, RPC SOL and SPL balance diffs, and 8 deterministic risk rules.",
+  openGraph: {
+    title: "SolGuard — Solana Transaction Simulator & Security Firewall",
+    description:
+      "Simulate every Solana transaction before you sign. Decode v0 and legacy wire transactions with LUT resolution, RPC SOL and SPL balance diffs, and 8 deterministic risk rules.",
+    type: "website",
+    images: [{ url: "/icon.svg" }],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "SolGuard — Solana Transaction Simulator & Security Firewall",
+    description:
+      "Simulate every Solana transaction before you sign. Decode v0 and legacy wire transactions with LUT resolution, RPC SOL and SPL balance diffs, and 8 deterministic risk rules.",
+    images: ["/icon.svg"],
+  },
+  icons: [{ url: "/icon.svg" }],
 };
 
 export default function RootLayout({

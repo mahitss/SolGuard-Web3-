@@ -845,3 +845,87 @@ test("primary layout has no horizontal overflow on desktop or mobile", async ({
   expect(rawMetrics.docScrollWidth).toBeLessThanOrEqual(rawMetrics.docClientWidth);
   expect(rawMetrics.bodyScrollWidth).toBeLessThanOrEqual(rawMetrics.docClientWidth);
 });
+
+const AUDIT_ROUTES = ["/", "/terms", "/privacy", "/refunds"];
+
+/**
+ * Asserts a route renders with zero console errors, zero page errors, zero
+ * horizontal overflow, and zero broken root-relative links, then captures a
+ * full-page screenshot into the git-ignored test-results/ folder.
+ */
+async function assertRouteHealthy(page: Page, route: string): Promise<void> {
+  const consoleErrors: string[] = [];
+  const pageErrors: string[] = [];
+  page.on("console", (msg) => {
+    if (msg.type() === "error") {
+      consoleErrors.push(msg.text());
+    }
+  });
+  page.on("pageerror", (err) => {
+    pageErrors.push(err.message);
+  });
+
+  await installGatewayRoutes(page);
+  await page.goto(route);
+
+  expect(consoleErrors).toEqual([]);
+  expect(pageErrors).toEqual([]);
+
+  const metrics = await page.evaluate(() => ({
+    docScrollWidth: document.documentElement.scrollWidth,
+    docClientWidth: document.documentElement.clientWidth,
+    bodyScrollWidth: document.body.scrollWidth,
+    bodyClientWidth: document.body.clientWidth,
+  }));
+  expect(metrics.docScrollWidth).toBeLessThanOrEqual(metrics.docClientWidth);
+  expect(metrics.bodyScrollWidth).toBeLessThanOrEqual(metrics.bodyClientWidth);
+
+  const hrefs = await page.locator("a[href]").evaluateAll((els) =>
+    els
+      .map((el) => el.getAttribute("href"))
+      .filter((h): h is string => Boolean(h)),
+  );
+  for (const href of hrefs) {
+    if (
+      href.startsWith("#") ||
+      href.startsWith("mailto:") ||
+      href.startsWith("tel:") ||
+      href.startsWith("javascript:")
+    ) {
+      continue;
+    }
+    let url: URL;
+    try {
+      url = new URL(href, "http://127.0.0.1:3100");
+    } catch {
+      expect(href).toMatch(/^https?:\/\//);
+      continue;
+    }
+    if (url.protocol === "http:" || url.protocol === "https:") {
+      if (url.hostname === "127.0.0.1" || url.hostname === "localhost") {
+        const res = await page.request.fetch(url.toString());
+        expect(res.status()).toBeLessThan(400);
+      }
+    }
+  }
+
+  const slug = route === "/" ? "home" : route.slice(1);
+  const viewport = page.viewportSize();
+  const size = viewport ? `${viewport.width}x${viewport.height}` : "unknown";
+  await page.screenshot({
+    path: `test-results/screenshot-${slug}-${size}.png`,
+    fullPage: true,
+  });
+}
+
+for (const route of AUDIT_ROUTES) {
+  test(`${route} — screenshot audit (desktop 1440x900)`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await assertRouteHealthy(page, route);
+  });
+
+  test(`${route} — screenshot audit (mobile 375x812)`, async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await assertRouteHealthy(page, route);
+  });
+}

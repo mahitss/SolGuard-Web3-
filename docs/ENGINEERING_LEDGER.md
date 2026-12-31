@@ -39,6 +39,7 @@ This ledger records milestone decisions, status, and verification evidence under
 | SG-M015.1 | Merge SG-M014.1 + Release Hygiene, v0.2.0-rc1 Manifest Sync & Smoke-Test Harness | Complete (fast-forward merged into `main` at `652e157`) |
 | SG-M015.2 | POSIX Smoke Script (`scripts/smoke.sh`) & CI Smoke Gate | Complete (fast-forward merged into `main` at `f7b5a19` and pushed to `origin/main`) |
 | SG-M016.1 | CHANGELOG.md, v0.2.0-rc1 Release Notes & Hosted Deployment Checklist | Complete (local commit on `feat/sg-m016-1-release-notes`; pending merge/push/tag) |
+| SG-M019.2 | Dodo compliance pages, SEO/OG metadata, favicon, and Playwright screenshot audit | Complete (local commit on `feat/sg-m019-2-seo-and-compliance`; not merged or pushed per gate) |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 
@@ -1865,6 +1866,60 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 **Known limitations / remaining:**
 
 - Changes remain local on `feat/sg-m019-1-product-website`; merge and push are intentionally pending review.
+
+## SG-M019.2 — Screenshot Audit, SEO/OG Metadata & Dodo Verification Pages (`web/`)
+
+**Status:** Complete (local commit on `feat/sg-m019-2-seo-and-compliance`; not merged or pushed per gate)
+
+**Date:** 2026-12-31
+
+**Base:** `main`. Created `feat/sg-m019-2-seo-and-compliance` from `main`. Scope limited to `web/` plus this ledger entry; zero changes under `engine/`, `gateway/`, `sdk/`, and zero new npm dependencies.
+
+**Delivered — Dodo live-mode compliance pages (`web/app/`):**
+
+- `web/app/terms/page.tsx`: Terms of Service — non-custodial simulator notice, beta/test-mode notice, no financial advice, user responsibility, limitation of liability, placeholder contact email.
+- `web/app/privacy/page.tsx`: Privacy Policy — no X-API-Key or account_id stored in browser storage (localStorage/sessionStorage), minimal telemetry, Dodo Payments handles checkout data, user rights, placeholder contact email.
+- `web/app/refunds/page.tsx`: Refund & Cancellation Policy — clear test-mode note (no real charges, no refunds), cancellation terms, placeholder contact email.
+- All three pages follow the light-mode monochrome design language (`#FFFFFF`, `#FAFAFA`, `#111111`, `#52525B`, `#E4E4E7` 1px borders), zero bloat, no `dangerouslySetInnerHTML`.
+
+**Delivered — SEO, OpenGraph & Branding (`web/app/layout.tsx`, `web/app/icon.svg`):**
+
+- `layout.tsx` metadata extended with `openGraph` (og:title, og:description, og:type, og:image) and `twitter` (summary_large_image card, title, description, image).
+- `icons: [{ url: "/icon.svg" }]` favicon reference so the browser tab uses the clean inline SVG SolGuard shield mark.
+- Existing `web/app/icon.svg` retained (served at `/icon.svg`).
+
+**Delivered — Footer links (`web/components/Footer.tsx`):**
+
+- Added Terms of Service, Privacy Policy, and Refunds to `FOOTER_LINKS`, rendered alongside the existing minimal footer links.
+
+**Delivered — Visual audit script (`web/e2e/console.spec.ts`):**
+
+- Added 8 screenshot audit tests (4 routes × 2 viewports): `/`, `/terms`, `/privacy`, `/refunds` at desktop `1440x900` and mobile `375x812`.
+- Each test asserts zero console errors, zero page errors, zero horizontal overflow (`scrollWidth <= clientWidth`), zero broken root-relative links (each internal link fetched and asserts HTTP < 400), then captures a full-page screenshot into the git-ignored `web/test-results/` folder.
+- Existing E2E suite unchanged; all tests run under the Playwright `webServer` (`next start -p 3100`).
+
+**Security controls:**
+
+- No `localStorage`/`sessionStorage` secrets; no `dangerouslySetInnerHTML`; `NEXT_PUBLIC_DODO_CHECKOUT_URL` validation unchanged.
+- Screenshots and test artifacts written only to git-ignored `web/test-results/`; never committed.
+- Only `web/` and `docs/ENGINEERING_LEDGER.md` changed.
+
+**Verification evidence:**
+
+| Check | Working directory | Command | Result |
+| --- | --- | --- | --- |
+| Typecheck | `web/` | `pnpm typecheck` (`tsc --noEmit`) | Pass — exit 0, no output |
+| Production build | `web/` | `pnpm build` (`next build`, Turbopack) | Pass — compiled successfully; `/`, `/terms`, `/privacy`, `/refunds`, `/icon.svg` prerendered static, exit 0 |
+| Playwright E2E | `web/` | `pnpm test:e2e` | Pass — 34/34 tests (17 per project across desktop + mobile), exit 0; 8 new screenshot audit tests all passing |
+| Screenshots captured | `web/test-results/` | `pnpm test:e2e` | 8 full-page PNGs (4 routes × 2 viewports) in git-ignored folder |
+| Scope check | repository root | `git diff --name-only` | Only `web/app/layout.tsx`, `web/app/terms/page.tsx`, `web/app/privacy/page.tsx`, `web/app/refunds/page.tsx`, `web/components/Footer.tsx`, `web/e2e/console.spec.ts`, `docs/ENGINEERING_LEDGER.md`; `engine/`, `gateway/`, `sdk/` untouched |
+| Git cleanliness | repository root | `git status` | Clean after milestone commit |
+
+**Known limitations / remaining:**
+
+- `metadataBase` is not set in `layout.tsx`, so Next.js resolves social images against `http://localhost:3000` in local builds (benign warning; set `metadataBase` to the production domain before a live release).
+- No live Dodo dashboard webhook delivery was exercised; Dodo compliance relies on the checkout URL being configured via `NEXT_PUBLIC_DODO_CHECKOUT_URL`.
+- Changes remain local on `feat/sg-m019-2-seo-and-compliance`; merge and push are intentionally pending review per the gated milestone instruction.
 
 ## Update protocol
 

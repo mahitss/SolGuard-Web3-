@@ -5,6 +5,9 @@ const FOOTER_LINKS = [
   { href: "#capabilities", label: "Capabilities" },
   { href: "#how-it-works", label: "How It Works" },
   { href: "#pricing", label: "Pricing" },
+  { href: "/terms", label: "Terms of Service" },
+  { href: "/privacy", label: "Privacy Policy" },
+  { href: "/refunds", label: "Refunds" },
 ];
 
 export function Footer() {
