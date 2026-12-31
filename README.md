@@ -1,10 +1,10 @@
 # SolGuard
 
-**Status: Release Candidate preparation - `v0.1.0-rc1` tagged, post-RC milestones through SG-M014.1 merged on `main`, and SG-M015.1 release hygiene ready for `v0.2.0-rc1`**
+**Status: `v0.2.0` released - hosted Render + Neon + Vercel deployment and live smoke/RPC verification complete (SG-M017.1)**
 
 SolGuard is a Solana transaction security toolkit: a deterministic Rust risk-scoring engine, a Go API gateway, a typed TypeScript SDK, and a Next.js console for evaluating decoded transaction snapshots or raw legacy and versioned v0 Solana transactions.
 
-> This is a **release candidate / demo-ready stack**. Optional Solana JSON-RPC simulation is wired behind `SOLANA_RPC_URL` and `simulate_rpc` (SOL balances, v0 lookup-table resolution, nested CPI extraction, and SPL token balance diffs), gateway billing and Prometheus metrics are implemented, and a local/live gateway smoke-check harness is provided in [`scripts/smoke.ps1`](scripts/smoke.ps1). There is no `litesvm` execution, and no hosted cloud deployment or live Devnet/Mainnet RPC smoke test has been recorded yet.
+> This is a **released / demo-ready stack**. Optional Solana JSON-RPC simulation is wired behind `SOLANA_RPC_URL` and `simulate_rpc` (SOL balances, v0 lookup-table resolution, nested CPI extraction, and SPL token balance diffs), gateway billing and Prometheus metrics are implemented, and a local/live gateway smoke-check harness is provided in [`scripts/smoke.ps1`](scripts/smoke.ps1). There is no `litesvm` execution. A free-tier hosted deployment on Render + Neon PostgreSQL + Vercel is live and verified with a live Devnet RPC smoke test; Mainnet RPC smoke testing has not been recorded.
 
 ## Monorepo layout
 
@@ -159,7 +159,7 @@ All supported variables are documented in `.env.example`; `HELIUS_RPC_URL` and `
 
 ## Deployment (INR 0/month)
 
-The release candidate includes a free-tier deployment path:
+The release includes a free-tier deployment path:
 
 - **Render Free Blueprint** ([`render.yaml`](render.yaml)): `solguard-engine` and `solguard-gateway` Docker web services. Optional `SOLANA_RPC_URL`, `DODO_PAYMENTS_WEBHOOK_SECRET`, `DATABASE_URL`, `AUTO_MIGRATE` (`"false"` default), `PRO_RATE_LIMIT_REQUESTS` (`"300"` default), and `METRICS_AUTH_TOKEN` are wired; secret values use `sync: false` and are entered in the Render Dashboard.
 - **Vercel Hobby**: `web/` Next.js console configured with `NEXT_PUBLIC_GATEWAY_URL` and optional `NEXT_PUBLIC_DODO_CHECKOUT_URL`.
@@ -170,7 +170,7 @@ Important caveats of the free-tier topology:
 
 - Render Free has no private services and Free web services cannot receive private-network traffic, so the engine is deployed as a public web service. Set `ENGINE_AUTH_TOKEN` on both services to require `X-Engine-Token` on engine POST routes; `GET /health` stays unauthenticated for probes. Gateway API-key auth does not protect the engine URL itself.
 - Free services cold-start in about one minute; warm them before using the console.
-- Live deployment and URL smoke tests are still pending.
+- Live deployment URLs: `https://solguard-engine.onrender.com`, `https://solguard-gateway.onrender.com`, and `https://solguard-web.vercel.app`. Live smoke, metrics auth, CORS, migration, webhook, and Devnet RPC checks passed in SG-M017.1. Render Free cold starts still apply.
 
 ## Continuous integration
 
@@ -183,7 +183,6 @@ Important caveats of the free-tier topology:
 
 ## Release and milestone record
 
-- Release candidate tag: `v0.1.0-rc1` (annotated, pushed to `origin/main` at `6bf060e`).
-- SG-M014.1 (Prometheus `/metrics` endpoint and optional `METRICS_AUTH_TOKEN`) was fast-forward merged into local `main` at `aa0534d`.
-- SG-M015.1 (release hygiene, manifest sync, smoke-test harness, and docs) is prepared locally on `feat/sg-m015-1-release-readiness`; `v0.2.0-rc1` has not been tagged yet.
+- Current release tag: `v0.2.0` (annotated, pushed to `origin/main`), cutting over from `v0.2.0-rc1` at `29b4f62` and hosted CI smoke fix `114ecc7`.
+- SG-M017.1 verification and release cutover: hosted CI 5/5 jobs, Render + Neon + Vercel live deployment, live smoke 6/6, metrics auth, CORS, PostgreSQL migration, Dodo webhook, and Devnet RPC smoke.
 - Full milestone history and verification evidence: [`docs/ENGINEERING_LEDGER.md`](docs/ENGINEERING_LEDGER.md).

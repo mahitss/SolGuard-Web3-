@@ -1,11 +1,11 @@
-# SolGuard Deployment Runbook — v0.1.0-rc1 (₹0/month)
+# SolGuard Deployment Runbook — v0.2.0 (₹0/month)
 
-This runbook deploys the SolGuard release candidate using free tiers only:
+This runbook deploys the SolGuard release using free tiers only:
 
 - **Render Free** — `solguard-engine` and `solguard-gateway` Docker web services defined in [`render.yaml`](../render.yaml)
 - **Vercel Hobby** — the Next.js console in `web/`
 
-> **Verification status:** these manifests and instructions were validated locally (YAML parse, Render schema check, scope check, and the local test suites). A live cloud deployment and URL smoke test were **not** executed in SG-M006.1 or SG-M006.2; they remain a separate gated follow-up. Provider free-tier terms and limits can change; confirm them before relying on this setup.
+> **Verification status:** these manifests and instructions were validated locally (YAML parse, Render schema check, scope check, and the local test suites) and executed live in SG-M017.1 on Render Free (engine + gateway), Neon PostgreSQL, and Vercel Hobby. Live verification covered the 6-check smoke harness, `/metrics` 401/200 auth, CORS preflight, `001_billing` migration, Dodo webhook idempotency, and a Devnet `simulate_rpc` request. Provider free-tier terms and limits can change; confirm them before relying on this setup.
 
 ---
 
@@ -156,7 +156,7 @@ Never commit real keys, tokens, digests, or personal credentials to `render.yaml
 
 ### A. Render Blueprint (engine + gateway)
 
-1. Ensure `main` (including `render.yaml` and tag `v0.1.0-rc1`) is pushed to GitHub.
+1. Ensure `main` (including `render.yaml` and tag `v0.2.0`) is pushed to GitHub.
 2. In the Render Dashboard, choose **New → Blueprint**, connect the `SolGuard(Web3)` repository, and select branch `main`. Render reads [`render.yaml`](../render.yaml) from the repository root.
 3. Review the two services:
    - `solguard-engine` — Docker, rootDir `engine`, plan `free`, health check `/health`
@@ -172,6 +172,8 @@ Never commit real keys, tokens, digests, or personal credentials to `render.yaml
 6. Open `solguard-gateway` → **Environment** and confirm `ENGINE_URL` is the engine's public HTTPS URL, `ENGINE_AUTH_TOKEN` is the same value as on `solguard-engine`, `ALLOWED_ORIGIN` is the exact Vercel origin, and `API_KEYS_SHA256` contains only lowercase hex digests. Save changes; redeploy the gateway if Render does not do it automatically.
 
 > Render prompts for `sync: false` values only on the first Blueprint sync. Later changes to those values must be made in the Render Dashboard (or with a Blueprint re-sync that preserves them).
+>
+> Live SG-M017.1 deployment note: the gateway service runs with dashboard overrides `ALLOWED_ORIGIN=https://solguard-web.vercel.app` and `AUTO_MIGRATE=true` (the `render.yaml` defaults are unset and `false`). Keep these overrides when re-syncing the Blueprint, or update the Blueprint values before syncing.
 
 ### B. Vercel Hobby (web console)
 

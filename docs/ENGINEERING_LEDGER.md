@@ -1731,6 +1731,63 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 - Hosted CI smoke job execution on pushed `main` remains pending.
 - Live Render/Vercel deployment smoke testing and Devnet/Mainnet RPC smoke testing remain pending.
 
+## SG-M017.1 - Hosted CI Verification, Live Free-Tier Deployment & v0.2.0 Release Cutover
+
+**Status:** Complete (v0.2.0 cut over from v0.2.0-rc1; tagged and pushed on `main`)
+
+**Date:** 2026-12-31
+
+**Base:** `29b4f62` (`v0.2.0-rc1`). Hosted CI on `29b4f62` (run `52824353687`) failed only the smoke job with `SMOKE FAIL: POST /v1/simulate (benign) returned HTTP 400, expected 200.` Root cause: `scripts/smoke.sh` omitted the JSON request body and `Content-Type: application/json` on POST requests. Fixed in `114ecc7`; hosted CI run `52913713761` passed all 5 jobs. The live deployment then exposed an engine JSON-RPC client incompatibility against real Devnet; fixed in `18c6a36` (see below), whose hosted CI run `52920123444` also passed all 5 jobs.
+
+**Scope:** Verifier/release cutover for hosted CI, Render engine + gateway, Neon PostgreSQL, Vercel console, live smoke, metrics auth, CORS, migrations, Dodo webhook, and optional Devnet RPC. Real deployment defects required minimal engine RPC fixes in `engine/Cargo.toml`, `engine/Cargo.lock`, `engine/src/rpc.rs`, `engine/tests/rpc.rs`; `render.yaml` secrets/manifests were not edited. Release docs updated in `CHANGELOG.md`, `README.md`, `docs/DEPLOYMENT.md`, and this ledger.
+
+**Live deployment (secrets redacted):**
+
+- Render Blueprint `solguard` (`exs-dcqv6f08v5cc73ah02c0`) deployed from `main`; engine `solguard-engine` (`srv-dcqvbmbl550s73d506p0`) at `https://solguard-engine.onrender.com` and gateway `solguard-gateway` (`srv-dcqvbmbl550s73d506og`) at `https://solguard-gateway.onrender.com`.
+- Engine env includes `ENGINE_AUTH_TOKEN` and `SOLANA_RPC_URL` (Devnet endpoint, value redacted). Gateway env values were set and hash/equality verified without printing: `ENGINE_URL=https://solguard-engine.onrender.com`, `ENGINE_AUTH_TOKEN`, `ALLOWED_ORIGIN=https://solguard-web.vercel.app`, `API_KEYS_SHA256`, `DATABASE_URL` (redacted), `AUTO_MIGRATE=true`, `DODO_PAYMENTS_WEBHOOK_SECRET`, `PRO_RATE_LIMIT_REQUESTS=300`, `METRICS_AUTH_TOKEN`. Live engine deploy `18c6a36` reached `Live` on Render.
+- Neon PostgreSQL free project `solguard` (`mute-voice-33790656`, branch `shiny-cherry`, database `neondb`); `DATABASE_URL` is stored only in deployment secrets and is never printed or committed.
+- Vercel project `solguard-web` root directory `web` with `NEXT_PUBLIC_GATEWAY_URL=https://solguard-gateway.onrender.com`; production URL `https://solguard-web.vercel.app` (deployment `dpl_CurG52NQQYksvamC8pxVxxbyhQqE`). Optional `NEXT_PUBLIC_DODO_CHECKOUT_URL` left unset (upgrade button shows guidance).
+
+**Delivered - engine live RPC fixes (`18c6a36`):**
+
+- `SolanaRpcClient` now resolves hostnames via `ToSocketAddrs` and supports `https://` RPC URLs with `rustls` (`ring` provider) and bundled `webpki-roots`, while retaining the 5s timeout, 1 MiB response cap, and secret-safe errors. Added dependencies to `engine/Cargo.toml` and `engine/Cargo.lock`.
+- `getBalance` now parses the standard Solana JSON-RPC `result.value` shape instead of expecting a bare integer; mock updated to the standard shape and unit tests added for TLS detection/config.
+- `simulateTransaction` retries with signer-only account addresses when a public endpoint rejects the multi-account list (Devnet returned `-32602 Too many accounts provided; max 1`), preserving SOL balance enrichment and keeping token balance diffs best-effort.
+- Local engine suite: 128/128 tests pass (`cargo test --locked --all-targets`), and the release Docker image builds successfully; Render also built and deployed `18c6a36`.
+
+**Verification evidence (secrets redacted):**
+
+| Check | Command / target | Result |
+| --- | --- | --- |
+| Hosted CI `v0.2.0-rc1` | GitHub Actions run `52824353687` on `29b4f62` | 4/5 jobs pass; smoke job fails (`SMOKE FAIL: POST /v1/simulate (benign) returned HTTP 400, expected 200.`) |
+| Hosted CI after smoke fix | GitHub Actions run `52913713761` on `114ecc7` | Pass - all 5 jobs: Engine, Gateway, SDK, Web, Gateway smoke test |
+| Hosted CI after engine RPC fix | GitHub Actions run `52920123444` on `18c6a36` | Pass - all 5 jobs: Engine, Gateway, SDK, Web, Gateway smoke test |
+| Engine deploy | Render service `solguard-engine` commit `18c6a36` | Live; `GET /health` 200; direct `POST /evaluate` 200 `Safe` |
+| Gateway deploy | Render service `solguard-gateway` | Live; `GET /health` 200 with `"engine":"ok"` |
+| Live smoke harness | `scripts/smoke.ps1 -GatewayUrl https://solguard-gateway.onrender.com` (credentials redacted) | 6/6 pass: `/health`, `/metrics`, benign simulate `Safe`, critical simulate `CriticalBlock`, decode-evaluate `Safe`, billing status `free/active` |
+| Metrics auth | `GET /metrics` without/with `X-Metrics-Token` | 401 without token; 200 with token (includes `solguard_http_requests_total` and `solguard_billing_webhook_outcomes_total`) |
+| Web console | `GET https://solguard-web.vercel.app` | 200 |
+| CORS preflight | `OPTIONS /v1/simulate`, `Origin: https://solguard-web.vercel.app` | 204 with `Access-Control-Allow-Origin: https://solguard-web.vercel.app` |
+| PostgreSQL migration | Neon SQL `SELECT * FROM schema_migrations ORDER BY 1;` | 1 row: `001_billing` (recorded 2026-12-31 06:43:16.580709+00) |
+| Dodo webhook (synthetic signed) | `POST /webhooks/dodo` event `evt_sg_m017_1_deploycheck`, `payment.succeeded`, account `sg-m017-1-check` | First 200 `processed`; replay 200 `duplicate`; bad signature 401 `invalid_signature`; `GET /v1/billing/status?account_id=sg-m017-1-check` 200 `pro/active` |
+| Devnet RPC simulation | `POST /v1/decode-evaluate` with `simulate_rpc: true` through live gateway | 200 `Safe`; telemetry pre/post SOL populated (pre `405424621489`, post `405424953096`, delta `331607`, no findings) |
+| Local engine tests | `cargo test --locked --all-targets` in `engine/` | 128 passed, 0 failed |
+| Diff hygiene | `git diff --check` | Pass (no whitespace errors) |
+
+**Security checks:**
+
+- No real API keys, webhook secrets, engine/metrics tokens, `DATABASE_URL` values, or secret-bearing RPC URLs were printed, logged, or committed. Deployment secret values were injected without echoing and verified by equality/hash without output.
+- Temporary localhost secret-serving helper and generated secret file were kept outside the repository and removed after verification.
+- All live checks used redacted reports; public hosted URLs and non-sensitive IDs only.
+
+**Known limitations / remaining:**
+
+- The live Render gateway has dashboard overrides `AUTO_MIGRATE=true` and `ALLOWED_ORIGIN=https://solguard-web.vercel.app` relative to `render.yaml` defaults (`false` / unset); a future Blueprint re-sync may revert them unless the Blueprint values are updated. Documented in `docs/DEPLOYMENT.md`.
+- Dodo verification used a synthetic signed test-mode-format webhook, not a delivery from the Dodo dashboard.
+- Devnet RPC was verified; Mainnet RPC smoke was not run because no Mainnet RPC URL/key was configured. Public endpoints that cap `simulateTransaction` accounts now fall back to signer-only SOL enrichment, so token balance diffs may be absent there.
+- Render Free services cold-start in about one minute.
+- Hosted CI triggers only on pushes to `main` and pull requests; the final docs commit was verified by its `main` push CI run and the annotated `v0.2.0` tag points at that verified commit.
+
 ## Update protocol
 
 1. Record each milestone with its scope, status, and date.
