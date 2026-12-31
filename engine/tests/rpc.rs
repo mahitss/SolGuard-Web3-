@@ -301,7 +301,7 @@ impl MockRpcServer {
                                 serde_json::json!({
                                     "jsonrpc": "2.0",
                                     "id": request_value.get("id"),
-                                    "result": pre
+                                    "result": {"context": {"slot": 1}, "value": pre}
                                 })
                             } else if method == "simulateTransaction" {
                                 let mut accounts = vec![serde_json::json!({"lamports": post})];

@@ -7,13 +7,14 @@
 //! offline wire decoding unchanged.
 //!
 //! The client never logs `SOLANA_RPC_URL` (which often embeds an API key in
-//! the query string) and never includes it in error messages. It uses only the
-//! Rust standard library plus the existing `serde_json` dependency — no new
-//! crates.
+//! the query string) and never includes it in error messages. Hostnames are
+//! resolved with the standard library, and `https://` endpoints are supported
+//! with rustls and the bundled webpki root certificates.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::sync::Arc;
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -193,17 +194,20 @@ pub struct SolanaRpcClient {
     port: u16,
     path: String,
     timeout: Duration,
+    use_tls: bool,
 }
 
 impl SolanaRpcClient {
     /// Creates a client from a validated RPC URL.
     pub fn new(url: String, timeout: Duration) -> Self {
         let (host, port, path) = parse_url(&url);
+        let use_tls = url.starts_with("https://");
         Self {
             host,
             port,
             path,
             timeout,
+            use_tls,
         }
     }
 
@@ -427,7 +431,10 @@ impl SolanaRpcClient {
             .map_err(|_| RpcError::InvalidResponse)?;
         let response = self.post_json(&body)?;
         let result = extract_result(&response)?;
-        result.as_u64().ok_or(RpcError::InvalidResponse)
+        result
+            .get("value")
+            .and_then(Value::as_u64)
+            .ok_or(RpcError::InvalidResponse)
     }
 
     /// Calls the `simulateTransaction` JSON-RPC method.
@@ -460,7 +467,31 @@ impl SolanaRpcClient {
         ]);
         let body = serde_json::to_string(&jsonrpc_request(2, "simulateTransaction", &params))
             .map_err(|_| RpcError::InvalidResponse)?;
-        let response = self.post_json(&body)?;
+        let mut response = self.post_json(&body)?;
+
+        // Some public RPC endpoints cap the per-simulation account list (for
+        // example devnet allows only the signer). Token balance enrichment is
+        // best-effort, so retry with just the signer to still obtain SOL
+        // pre/post balances instead of failing the whole simulation.
+        if response.get("error").is_some() && !token_accounts.is_empty() {
+            let signer_only_params = serde_json::json!([
+                tx_base64,
+                {
+                    "encoding": "base64",
+                    "sigVerify": false,
+                    "replaceRecentBlockhash": true,
+                    "accounts": {
+                        "encoding": "base64",
+                        "addresses": [signer_pubkey]
+                    }
+                }
+            ]);
+            let signer_only_body =
+                serde_json::to_string(&jsonrpc_request(2, "simulateTransaction", &signer_only_params))
+                    .map_err(|_| RpcError::InvalidResponse)?;
+            response = self.post_json(&signer_only_body)?;
+        }
+
         let result = extract_result(&response)?;
         let accounts = result
             .get("value")
@@ -501,15 +532,23 @@ impl SolanaRpcClient {
 
     /// Sends an HTTP POST JSON request to the RPC endpoint.
     ///
-    /// Enforces the connection timeout and 1 MiB response size cap. Never
-    /// logs the RPC URL.
+    /// Resolves hostnames via the system resolver, supports both `http://`
+    /// and `https://` endpoints, enforces the connection timeout and 1 MiB
+    /// response size cap. Never logs the RPC URL.
     fn post_json(&self, body: &str) -> Result<Value, RpcError> {
-        let socket_addr = format!("{}:{}", self.host, self.port)
-            .parse::<std::net::SocketAddr>()
-            .map_err(|_| RpcError::RequestFailed)?;
+        let resolved: Vec<SocketAddr> = (self.host.as_str(), self.port)
+            .to_socket_addrs()
+            .map_err(|_| RpcError::RequestFailed)?
+            .collect();
 
-        let mut stream = TcpStream::connect_timeout(&socket_addr, self.timeout)
-            .map_err(|_| RpcError::RequestFailed)?;
+        let mut connected = None;
+        for socket_addr in resolved {
+            if let Ok(stream) = TcpStream::connect_timeout(&socket_addr, self.timeout) {
+                connected = Some(stream);
+                break;
+            }
+        }
+        let stream = connected.ok_or(RpcError::RequestFailed)?;
         stream
             .set_read_timeout(Some(self.timeout))
             .map_err(|_| RpcError::RequestFailed)?;
@@ -521,41 +560,79 @@ impl SolanaRpcClient {
             "POST {} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
             self.path, self.host, body.len(), body
         );
-        stream
-            .write_all(request.as_bytes())
-            .map_err(|_| RpcError::RequestFailed)?;
 
-        let mut reader = BufReader::new(stream);
-
-        // Read and discard the status line.
-        let mut status_line = String::new();
-        reader
-            .read_line(&mut status_line)
-            .map_err(|_| RpcError::RequestFailed)?;
-
-        // Read and discard headers until the blank line.
-        loop {
-            let mut line = String::new();
-            let bytes = reader
-                .read_line(&mut line)
+        if self.use_tls {
+            let server_name = rustls::pki_types::ServerName::try_from(self.host.clone())
                 .map_err(|_| RpcError::RequestFailed)?;
-            if bytes == 0 || line == "\r\n" || line == "\n" {
-                break;
-            }
+            let config = tls_client_config()?;
+            let connection = rustls::ClientConnection::new(Arc::new(config), server_name)
+                .map_err(|_| RpcError::RequestFailed)?;
+            let tls_stream = rustls::StreamOwned::new(connection, stream);
+            exchange_json(tls_stream, &request)
+        } else {
+            exchange_json(stream, &request)
         }
-
-        // Read the body with a 1 MiB cap.
-        let mut body = Vec::new();
-        let mut limited = reader.take(MAX_RPC_RESPONSE_BYTES as u64 + 1);
-        limited
-            .read_to_end(&mut body)
-            .map_err(|_| RpcError::RequestFailed)?;
-        if body.len() > MAX_RPC_RESPONSE_BYTES {
-            return Err(RpcError::ResponseTooLarge);
-        }
-
-        serde_json::from_slice(&body).map_err(|_| RpcError::InvalidResponse)
     }
+}
+
+/// Builds a rustls client configuration with the bundled Mozilla root store.
+///
+/// Uses the `ring` provider (no extra build toolchain needed in the runtime
+/// image). rustls marks the ring provider deprecated only because it lacks
+/// post-quantum key exchange; classical TLS is appropriate for JSON-RPC here.
+#[allow(deprecated)]
+fn tls_client_config() -> Result<rustls::ClientConfig, RpcError> {
+    let mut roots = rustls::RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|_| RpcError::RequestFailed)?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    Ok(config)
+}
+
+/// Writes one HTTP/1.1 request over `stream` and parses its JSON response.
+///
+/// Enforces the 1 MiB response size cap. Works for both plain TCP and TLS
+/// streams. Never logs the request or response body.
+fn exchange_json<S: Read + Write>(mut stream: S, request: &str) -> Result<Value, RpcError> {
+    stream
+        .write_all(request.as_bytes())
+        .map_err(|_| RpcError::RequestFailed)?;
+    stream.flush().map_err(|_| RpcError::RequestFailed)?;
+
+    let mut reader = BufReader::new(stream);
+
+    // Read and discard the status line.
+    let mut status_line = String::new();
+    reader
+        .read_line(&mut status_line)
+        .map_err(|_| RpcError::RequestFailed)?;
+
+    // Read and discard headers until the blank line.
+    loop {
+        let mut line = String::new();
+        let bytes = reader
+            .read_line(&mut line)
+            .map_err(|_| RpcError::RequestFailed)?;
+        if bytes == 0 || line == "\r\n" || line == "\n" {
+            break;
+        }
+    }
+
+    // Read the body with a 1 MiB cap.
+    let mut body = Vec::new();
+    let mut limited = reader.take(MAX_RPC_RESPONSE_BYTES as u64 + 1);
+    limited
+        .read_to_end(&mut body)
+        .map_err(|_| RpcError::RequestFailed)?;
+    if body.len() > MAX_RPC_RESPONSE_BYTES {
+        return Err(RpcError::ResponseTooLarge);
+    }
+
+    serde_json::from_slice(&body).map_err(|_| RpcError::InvalidResponse)
 }
 
 /// Adds a non-empty candidate token account address if it is not the signer,
@@ -876,6 +953,27 @@ mod tests {
         assert_eq!(host, "localhost");
         assert_eq!(port, 80);
         assert_eq!(path, "/");
+    }
+
+    #[test]
+    fn new_detects_tls_from_https_url() {
+        let http = SolanaRpcClient::new(
+            "http://127.0.0.1:8888/rpc".to_owned(),
+            std::time::Duration::from_secs(5),
+        );
+        assert!(!http.use_tls, "http URLs must use plain TCP");
+
+        let https = SolanaRpcClient::new(
+            "https://api.devnet.solana.com".to_owned(),
+            std::time::Duration::from_secs(5),
+        );
+        assert!(https.use_tls, "https URLs must use TLS");
+        assert_eq!(https.port, 443);
+    }
+
+    #[test]
+    fn tls_client_config_builds_with_bundled_roots() {
+        assert!(tls_client_config().is_ok());
     }
 
     #[test]
