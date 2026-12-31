@@ -22,17 +22,10 @@ const INITIAL_HEALTH: HealthSnapshot = {
   checkedAt: null,
 };
 
-const BADGE_STYLES: Record<BadgeState, string> = {
-  checking: "border-slate-700 bg-slate-900/80 text-slate-300",
-  ok: "border-emerald-400/40 bg-emerald-400/10 text-emerald-300",
-  unavailable: "border-amber-400/40 bg-amber-400/10 text-amber-300",
-  offline: "border-red-500/40 bg-red-500/10 text-red-300",
-};
-
 const DOT_STYLES: Record<BadgeState, string> = {
-  checking: "animate-pulse bg-slate-400",
-  ok: "bg-emerald-400",
-  unavailable: "bg-amber-400",
+  checking: "animate-pulse bg-[#9ca3af]",
+  ok: "bg-emerald-500",
+  unavailable: "bg-amber-500",
   offline: "bg-red-500",
 };
 
@@ -41,7 +34,7 @@ function ShieldMark() {
     <svg
       viewBox="0 0 24 24"
       fill="none"
-      className="h-5 w-5 text-emerald-400"
+      className="h-4 w-4 text-white"
       aria-hidden="true"
     >
       <path
@@ -72,16 +65,16 @@ function StatusBadge({
 }) {
   return (
     <span
-      className={`inline-flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs ${BADGE_STYLES[state]}`}
+      className="inline-flex items-center gap-1.5 rounded-full border border-[#e5e7eb] bg-[#fafafa] px-2 py-1 text-[10px] leading-none text-[#111111] sm:gap-1.5 sm:px-2.5 sm:text-[11px]"
       title={title}
     >
       <span
-        className={`h-1.5 w-1.5 rounded-full ${DOT_STYLES[state]}`}
+        className={`h-1.5 w-1.5 shrink-0 rounded-full ${DOT_STYLES[state]}`}
         aria-hidden="true"
       />
-      <span className="font-medium text-slate-300">{label}</span>
-      <span className="font-mono font-semibold">
-        {state === "checking" ? "checking…" : state}
+      <span className="font-medium text-[#666666]">{label}</span>
+      <span className="font-mono font-semibold text-[#111111]">
+        {state === "checking" ? "…" : state}
       </span>
     </span>
   );
@@ -179,23 +172,21 @@ export function StatusBar() {
     : health.detail;
 
   return (
-    <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur">
-      <div className="mx-auto flex w-full max-w-7xl flex-col gap-3 px-4 py-3 sm:px-6 lg:flex-row lg:items-center lg:justify-between lg:px-8">
-        <div className="flex min-w-0 items-center gap-3">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-emerald-400/30 bg-emerald-400/10">
+    <header className="sticky top-0 z-30 border-b border-[#e5e7eb] bg-white">
+      <div className="mx-auto flex min-h-14 w-full max-w-[1400px] flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 py-2 sm:px-6 lg:flex-nowrap lg:py-0">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#111111]">
             <ShieldMark />
           </span>
-          <div className="min-w-0">
-            <div className="flex items-baseline gap-2">
-              <span className="text-base font-semibold tracking-tight text-white">
-                SolGuard
-              </span>
-              <span className="text-[11px] font-medium uppercase tracking-[0.18em] text-slate-500">
-                Console
-              </span>
-            </div>
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="text-[15px] font-semibold tracking-[-0.02em] text-[#111111]">
+              SolGuard
+            </span>
+            <span className="hidden text-[10px] font-semibold uppercase tracking-[0.16em] text-[#8a8a8a] sm:inline">
+              Console
+            </span>
             <code
-              className="block truncate text-xs text-slate-400"
+              className="hidden max-w-[220px] truncate border-l border-[#e5e7eb] pl-2.5 font-mono text-[11px] text-[#8a8a8a] xl:block"
               title={health.endpoint}
             >
               {health.endpoint}
@@ -203,7 +194,7 @@ export function StatusBar() {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
           <StatusBadge
             label="Gateway"
             state={health.gateway}
@@ -218,7 +209,9 @@ export function StatusBar() {
             type="button"
             onClick={() => void checkHealth()}
             disabled={checking}
-            className="inline-flex items-center gap-2 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-300 transition hover:border-slate-500 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 disabled:cursor-not-allowed disabled:opacity-60"
+            aria-label="Refresh"
+            title="Refresh gateway health"
+            className="inline-flex h-8 w-8 items-center justify-center gap-1.5 rounded-md border border-[#e5e7eb] bg-white text-[11px] font-medium text-[#444444] transition-colors duration-150 hover:border-[#c7cbd1] hover:bg-[#fafafa] hover:text-[#111111] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111111]/20 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto sm:px-2.5"
           >
             {checking ? (
               <Spinner className="h-3.5 w-3.5" />
@@ -238,7 +231,7 @@ export function StatusBar() {
                 />
               </svg>
             )}
-            Refresh
+            <span className="hidden sm:inline">Refresh</span>
           </button>
         </div>
       </div>

@@ -1788,6 +1788,44 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 - Render Free services cold-start in about one minute.
 - Hosted CI triggers only on pushes to `main` and pull requests; the final docs commit was verified by its `main` push CI run and the annotated `v0.2.0` tag points at that verified commit.
 
+## SG-M018.1 - Light-Mode Monochrome Console UI/UX Overhaul
+
+**Status:** Complete (local branch `feat/sg-m018-1-ui-overhaul`; not merged or pushed)
+
+**Date:** 2026-12-31
+
+**Base:** `main` at `cc306c2` (`v0.2.0`). Created `feat/sg-m018-1-ui-overhaul` from `main`. Scope limited to `web/` plus this ledger entry; zero changes under `engine/`, `gateway/`, `sdk/`, and zero new npm dependencies.
+
+**Delivered - light monochrome console:**
+
+- Replaced the dark slate/neon theme with light tokens in `web/app/globals.css` (`#F7F7F8` canvas, `#FFFFFF` cards, `#111111` primary ink, `#666666` secondary ink, `#E5E7EB` borders), light `color-scheme`, 150ms transitions, and `prefers-reduced-motion` overrides.
+- Redesigned `StatusBar` into a compact single-row header with `header span[title]` Gateway/Engine badges (semantic health dots only), endpoint label, and Refresh action.
+- Reworked the workspace into a side-by-side Playground and Risk Report split at desktop widths, with the API key moved into a compact in-memory password field in the hero and no storage persistence.
+- Established verdict hierarchy in `RiskReportPanel`: severity badge, prominent tabular risk score, 150ms progress meter, telemetry metric cards, signed SOL delta styling (`text-red-300`/`text-emerald-300` preserved with accessible light-theme contrast), CPI program chips, token balance diff table, and collapsible raw finding details.
+- Kept semantic accents limited to verdict badges, health dots, and signed SOL deltas; errors, empty states, and billing status use monochrome treatments.
+- Compacted `PlansBilling` with a two-column plan comparison on mobile and desktop, tighter spacing, inline Check Plan Status form, and preserved `plans-billing` testid, Test Mode / Preview copy, checkout validation (`http://`/`https://` only), disabled upgrade guidance, and billing status testids.
+
+**Security checks:**
+
+- `X-API-Key` remains React memory-only in `Console` and is passed to requests without any `localStorage`/`sessionStorage` writes.
+- No `dangerouslySetInnerHTML` usage added.
+- `NEXT_PUBLIC_DODO_CHECKOUT_URL` validation remains restricted to `http:` and `https:` protocols with `noopener noreferrer` on external links.
+- No new npm packages or lockfile changes.
+
+**Verification evidence:**
+
+| Check | Working directory | Command | Result |
+| --- | --- | --- | --- |
+| Typecheck | `web/` | `pnpm typecheck` | Pass - `tsc --noEmit`, exit 0 |
+| Production build | `web/` | `pnpm build` | Pass - Next.js 16.5.3 build, 4/4 static pages, exit 0 |
+| Playwright E2E | `web/` | `pnpm test:e2e` | Pass - 18/18 tests (desktop 9/9, mobile 9/9), exit 0 |
+| Overflow checks | temp Playwright harness | 375x812 and 1440x900 across initial, CriticalBlock, raw mode, raw error, billing result, offline, and engine-unavailable states | Pass - `scrollWidth == clientWidth` in all states |
+| Diff hygiene | repository root | `git diff --check` | Pass - no whitespace errors |
+
+**Known limitations / remaining:**
+
+- Changes remain local on `feat/sg-m018-1-ui-overhaul`; merge and push are intentionally pending review.
+
 ## Update protocol
 
 1. Record each milestone with its scope, status, and date.
