@@ -16,9 +16,16 @@ import {
   validateDecodeRequest,
   validateRequestJson,
 } from "../lib/validate";
+import { ApiKeyDialog } from "./ApiKeyDialog";
+import { Capabilities } from "./Capabilities";
+import { Footer } from "./Footer";
+import { Hero } from "./Hero";
+import { HowItWorks } from "./HowItWorks";
 import { PlansBilling } from "./PlansBilling";
 import { Playground, type PlaygroundMode } from "./Playground";
 import { RiskReportPanel } from "./RiskReportPanel";
+import { StatusBar } from "./StatusBar";
+import { useGatewayHealth } from "./useGatewayHealth";
 
 export function Console() {
   const [mode, setMode] = useState<PlaygroundMode>("snapshot");
@@ -27,6 +34,7 @@ export function Console() {
   const [allowlistText, setAllowlistText] = useState("");
   // Held in React memory only for this tab; never persisted or logged.
   const [apiKey, setApiKey] = useState("");
+  const [apiKeyOpen, setApiKeyOpen] = useState(false);
   const [simulateRpc, setSimulateRpc] = useState(false);
   const [loading, setLoading] = useState(false);
   const [report, setReport] = useState<RiskReport | null>(null);
@@ -34,6 +42,7 @@ export function Console() {
     null,
   );
   const [lastRunAt, setLastRunAt] = useState<string | null>(null);
+  const { health, checking, checkHealth } = useGatewayHealth();
 
   const validation = useMemo(
     () => validateRequestJson(requestText),
@@ -126,105 +135,181 @@ export function Console() {
     }
   }
 
+  const workbenchHealthy =
+    health.gateway === "ok" && health.engine === "ok";
+  const workbenchOffline =
+    health.gateway === "offline" || health.engine === "offline";
+  const workbenchPillClass = workbenchHealthy
+    ? "bg-emerald-500"
+    : workbenchOffline
+      ? "bg-red-500"
+      : "bg-amber-500";
+  const workbenchPillLabel =
+    health.gateway === "checking"
+      ? "Checking"
+      : workbenchHealthy
+        ? "Live"
+        : "Degraded";
+
   return (
-    <main className="mx-auto flex w-full max-w-[1400px] flex-1 flex-col gap-5 px-3 py-5 sm:px-6 sm:py-6">
-      <section className="flex min-w-0 flex-col gap-4 md:flex-row md:items-end md:justify-between">
-        <div className="min-w-0 max-w-3xl">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#666666]">
-            Developer Console
-          </p>
-          <h1 className="mt-1.5 text-2xl font-semibold tracking-[-0.03em] text-[#111111] sm:text-[30px] sm:leading-tight">
-            Simulate before you sign.
-          </h1>
-          <p className="mt-2 max-w-2xl text-[13px] leading-5 text-[#666666]">
-            Compose an{" "}
-            <code className="font-mono text-[#444444]">EvaluateRequest</code>,
-            or paste a base64-encoded legacy Solana transaction. The Go gateway
-            forwards it to the Rust risk engine and returns a deterministic{" "}
-            <code className="font-mono text-[#444444]">RiskReport</code> —
-            live, never mocked.
-          </p>
-        </div>
+    <div
+      id="top"
+      className="flex min-h-screen flex-col bg-[#fafafa] text-[#111111]"
+    >
+      <StatusBar
+        health={health}
+        checking={checking}
+        onRefresh={checkHealth}
+        onOpenApiKey={() => setApiKeyOpen(true)}
+        apiKeyOpen={apiKeyOpen}
+      />
+      <ApiKeyDialog
+        open={apiKeyOpen}
+        apiKey={apiKey}
+        onApiKeyChange={setApiKey}
+        onClose={() => setApiKeyOpen(false)}
+      />
 
-        <div className="flex w-full min-w-0 flex-col gap-1.5 md:w-auto md:shrink-0">
-          <div className="flex items-center justify-between gap-3 md:justify-start">
-            <label
-              htmlFor="api-key"
-              className="text-[11px] font-medium uppercase tracking-[0.12em] text-[#666666]"
-            >
-              API key{" "}
-              <span className="font-mono normal-case tracking-normal text-[#8a8a8a]">
-                X-API-Key
-              </span>
-            </label>
-            <span className="text-[10.5px] text-[#8a8a8a]">
-              Memory only · never stored
-            </span>
+      <main className="flex flex-1 flex-col">
+        <Hero />
+
+        <section
+          id="simulator"
+          aria-labelledby="simulator-heading"
+          className="scroll-mt-24 border-b border-[#e4e4e7] bg-[#fafafa] py-14 sm:scroll-mt-20 sm:py-20"
+        >
+          <div className="mx-auto w-full max-w-[1280px] px-4 sm:px-6">
+            <div className="mx-auto max-w-2xl text-center">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#52525b]">
+                Interactive Simulator
+              </p>
+              <h2
+                id="simulator-heading"
+                className="mt-2 text-balance text-3xl font-semibold tracking-[-0.04em] text-[#111111] sm:text-4xl"
+              >
+                Evaluate a transaction in the live workbench.
+              </h2>
+              <p className="mt-3 text-sm leading-6 text-[#52525b] sm:text-base">
+                Compose an{" "}
+                <code className="font-mono text-[#111111]">
+                  EvaluateRequest
+                </code>{" "}
+                or paste a base64-encoded legacy Solana transaction. The Go
+                gateway forwards it to the Rust risk engine and returns a
+                deterministic{" "}
+                <code className="font-mono text-[#111111]">RiskReport</code> —
+                live, never mocked.
+              </p>
+            </div>
+
+            <div className="mt-8 overflow-hidden rounded-2xl border border-[#e4e4e7] bg-white shadow-[0_24px_70px_rgba(17,17,17,0.08)] sm:mt-10">
+              <div className="flex items-center justify-between gap-3 border-b border-[#e4e4e7] bg-[#fafafa] px-3 py-2.5 sm:px-4">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span
+                    className="flex shrink-0 items-center gap-1.5"
+                    aria-hidden="true"
+                  >
+                    <span className="h-2.5 w-2.5 rounded-full border border-[#d4d4d8] bg-white" />
+                    <span className="h-2.5 w-2.5 rounded-full border border-[#d4d4d8] bg-white" />
+                    <span className="h-2.5 w-2.5 rounded-full border border-[#d4d4d8] bg-white" />
+                  </span>
+                  <span className="truncate font-mono text-[11px] text-[#52525b]">
+                    solguard-console
+                  </span>
+                </div>
+                <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#e4e4e7] bg-white px-2.5 py-1 text-[10px] font-medium leading-none text-[#52525b]">
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${workbenchPillClass}`}
+                    aria-hidden="true"
+                  />
+                  {workbenchPillLabel}
+                </span>
+              </div>
+
+              <div className="flex flex-col gap-2.5 border-b border-[#e4e4e7] bg-white px-3 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-4">
+                <p className="min-w-0 text-[11px] leading-5 text-[#52525b]">
+                  Requests are sent through{" "}
+                  <code className="font-mono text-[#111111]">
+                    @solguard/sdk
+                  </code>{" "}
+                  to{" "}
+                  <code className="font-mono text-[#111111]">
+                    POST /v1/simulate
+                  </code>{" "}
+                  or{" "}
+                  <code className="font-mono text-[#111111]">
+                    POST /v1/decode-evaluate
+                  </code>
+                  .
+                </p>
+                <div className="flex min-w-0 items-center gap-2">
+                  <label
+                    htmlFor="api-key"
+                    className="shrink-0 text-[10px] font-semibold uppercase tracking-[0.12em] text-[#52525b]"
+                  >
+                    X-API-Key
+                  </label>
+                  <input
+                    id="api-key"
+                    type="password"
+                    value={apiKey}
+                    onChange={(event) => setApiKey(event.target.value)}
+                    autoComplete="off"
+                    spellCheck={false}
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    placeholder="Optional · memory only"
+                    aria-describedby="api-key-hint"
+                    className="h-8 min-w-0 flex-1 rounded-lg border border-[#e4e4e7] bg-white px-2.5 font-mono text-[11px] text-[#111111] placeholder:text-[#a1a1aa] transition-colors duration-150 focus:border-[#111111] focus:outline-none focus:ring-2 focus:ring-[#111111]/10 sm:w-56 sm:flex-none"
+                  />
+                  <p id="api-key-hint" className="sr-only">
+                    Optional. Sent only on POST /v1/simulate and POST
+                    /v1/decode-evaluate; never sent to GET /health and never
+                    saved in browser storage.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid gap-4 bg-[#fafafa] p-3 sm:p-4 lg:grid-cols-[minmax(0,1.02fr)_minmax(0,0.98fr)] lg:items-stretch">
+                <Playground
+                  mode={mode}
+                  onModeChange={handleModeChange}
+                  requestText={requestText}
+                  onRequestTextChange={setRequestText}
+                  validation={validation}
+                  activePreset={activePreset}
+                  onSelectPreset={handleSelectPreset}
+                  onFormat={handleFormat}
+                  txBase64={txBase64}
+                  onTxBase64Change={setTxBase64}
+                  allowlistText={allowlistText}
+                  onAllowlistTextChange={setAllowlistText}
+                  decodeValidation={decodeValidation}
+                  simulateRpc={simulateRpc}
+                  onSimulateRpcChange={setSimulateRpc}
+                  onSubmit={handleSubmit}
+                  loading={loading}
+                />
+                <RiskReportPanel
+                  report={report}
+                  error={requestError}
+                  loading={loading}
+                  lastRunAt={lastRunAt}
+                  endpoint={
+                    mode === "raw-tx" ? "/v1/decode-evaluate" : "/v1/simulate"
+                  }
+                />
+              </div>
+            </div>
           </div>
-          <input
-            id="api-key"
-            type="password"
-            value={apiKey}
-            onChange={(event) => setApiKey(event.target.value)}
-            autoComplete="off"
-            spellCheck={false}
-            autoCapitalize="off"
-            autoCorrect="off"
-            placeholder="Optional gateway API key"
-            aria-describedby="api-key-hint"
-            className="h-9 w-full rounded-md border border-[#e5e7eb] bg-white px-2.5 font-mono text-xs text-[#111111] placeholder:text-[#9ca3af] transition-colors duration-150 focus:border-[#111111] focus:outline-none focus:ring-2 focus:ring-[#111111]/10 md:w-64"
-          />
-          <p id="api-key-hint" className="sr-only">
-            Optional. Sent only on POST /v1/simulate and POST
-            /v1/decode-evaluate; never sent to GET /health and never saved in
-            browser storage.
-          </p>
-        </div>
-      </section>
+        </section>
 
-      <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1.02fr)_minmax(0,0.98fr)] lg:items-stretch">
-        <Playground
-          mode={mode}
-          onModeChange={handleModeChange}
-          requestText={requestText}
-          onRequestTextChange={setRequestText}
-          validation={validation}
-          activePreset={activePreset}
-          onSelectPreset={handleSelectPreset}
-          onFormat={handleFormat}
-          txBase64={txBase64}
-          onTxBase64Change={setTxBase64}
-          allowlistText={allowlistText}
-          onAllowlistTextChange={setAllowlistText}
-          decodeValidation={decodeValidation}
-          simulateRpc={simulateRpc}
-          onSimulateRpcChange={setSimulateRpc}
-          onSubmit={handleSubmit}
-          loading={loading}
-        />
-        <RiskReportPanel
-          report={report}
-          error={requestError}
-          loading={loading}
-          lastRunAt={lastRunAt}
-          endpoint={mode === "raw-tx" ? "/v1/decode-evaluate" : "/v1/simulate"}
-        />
-      </div>
+        <Capabilities />
+        <HowItWorks />
+        <PlansBilling apiKey={apiKey} />
+      </main>
 
-      <PlansBilling apiKey={apiKey} />
-
-      <footer className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-[#e5e7eb] pt-4 text-[11px] leading-5 text-[#8a8a8a]">
-        <span>SolGuard Console</span>
-        <span aria-hidden="true">·</span>
-        <span>Gateway</span>
-        <code className="font-mono text-[#666666]">POST /v1/simulate</code>
-        <span aria-hidden="true">·</span>
-        <code className="font-mono text-[#666666]">
-          POST /v1/decode-evaluate
-        </code>
-        <span aria-hidden="true">·</span>
-        <code className="font-mono text-[#666666]">GET /health</code>
-      </footer>
-    </main>
+      <Footer />
+    </div>
   );
 }

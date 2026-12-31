@@ -3,9 +3,9 @@ import type { ReactNode } from "react";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "SolGuard — Transaction Simulator & Security Firewall",
+  title: "SolGuard — Solana Transaction Simulator & Security Firewall",
   description:
-    "Developer console for the SolGuard Solana transaction simulator and security firewall. Evaluate decoded transaction snapshots against the live gateway and risk engine.",
+    "Simulate every Solana transaction before you sign. Decode v0 and legacy wire transactions with LUT resolution, RPC SOL and SPL balance diffs, and 8 deterministic risk rules.",
 };
 
 export default function RootLayout({
@@ -13,7 +13,7 @@ export default function RootLayout({
 }: Readonly<{ children: ReactNode }>) {
   return (
     <html lang="en">
-      <body className="min-h-screen bg-[#f7f7f8] text-[#111111] antialiased selection:bg-[#111111] selection:text-white">
+      <body className="min-h-screen bg-[#fafafa] text-[#111111] antialiased selection:bg-[#111111] selection:text-white">
         {children}
       </body>
     </html>

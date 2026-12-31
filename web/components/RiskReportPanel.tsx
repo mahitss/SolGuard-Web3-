@@ -59,8 +59,8 @@ function errorHint(error: ConsoleApiError, endpoint: string): string {
 
 function EmptyState() {
   return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-[#e5e7eb] bg-[#fafafa] px-5 py-12 text-center">
-      <div className="flex h-10 w-10 items-center justify-center rounded-full border border-[#e5e7eb] bg-white text-[#666666]">
+    <div className="flex flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-[#e4e4e7] bg-[#fafafa] px-5 py-12 text-center">
+      <div className="flex h-10 w-10 items-center justify-center rounded-full border border-[#e4e4e7] bg-white text-[#52525b]">
         <svg
           viewBox="0 0 24 24"
           fill="none"
@@ -82,7 +82,7 @@ function EmptyState() {
         </svg>
       </div>
       <p className="text-sm font-semibold text-[#111111]">No simulation yet</p>
-      <p className="max-w-xs text-xs leading-5 text-[#8a8a8a]">
+      <p className="max-w-xs text-xs leading-5 text-[#71717a]">
         Choose a preset or edit the EvaluateRequest JSON, or switch to Raw
         Base64 Tx and paste a transaction, then run the evaluation. A report
         appears only after the live gateway responds.
@@ -98,16 +98,16 @@ function LoadingState() {
       role="status"
       aria-live="polite"
     >
-      <div className="flex items-center gap-2.5 text-xs font-medium text-[#444444]">
+      <div className="flex items-center gap-2.5 text-xs font-medium text-[#3f3f46]">
         <Spinner className="h-4 w-4 text-[#111111]" />
         Evaluating through the gateway…
       </div>
-      <div className="h-28 animate-pulse rounded-xl border border-[#e5e7eb] bg-[#f3f4f6]" />
+      <div className="h-28 animate-pulse rounded-xl border border-[#e4e4e7] bg-[#f4f4f5]" />
       <div className="flex flex-col gap-3">
-        <div className="h-20 animate-pulse rounded-lg border border-[#e5e7eb] bg-[#f3f4f6]" />
-        <div className="h-20 animate-pulse rounded-lg border border-[#e5e7eb] bg-[#f3f4f6]/70" />
+        <div className="h-20 animate-pulse rounded-lg border border-[#e4e4e7] bg-[#f4f4f5]" />
+        <div className="h-20 animate-pulse rounded-lg border border-[#e4e4e7] bg-[#f4f4f5]/70" />
       </div>
-      <p className="text-[11px] leading-5 text-[#8a8a8a]">
+      <p className="text-[11px] leading-5 text-[#71717a]">
         Waiting for the Rust engine. No cached or placeholder results are shown.
       </p>
     </div>
@@ -124,26 +124,26 @@ function ErrorState({
   return (
     <div
       role="alert"
-      className="flex min-w-0 flex-col gap-3 rounded-xl border border-[#e5e7eb] bg-[#fafafa] p-4 sm:p-5"
+      className="flex min-w-0 flex-col gap-3 rounded-xl border border-[#e4e4e7] bg-[#fafafa] p-4 sm:p-5"
     >
       <div className="flex items-start gap-3">
         <span
-          className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[#e5e7eb] bg-white font-mono text-xs font-bold text-[#111111]"
+          className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[#e4e4e7] bg-white font-mono text-xs font-bold text-[#111111]"
           aria-hidden="true"
         >
           !
         </span>
         <div className="min-w-0">
           <p className="text-sm font-semibold text-[#111111]">Simulation failed</p>
-          <p className="mt-1 break-words text-[13px] leading-5 text-[#555555]">
+          <p className="mt-1 break-words text-[13px] leading-5 text-[#52525b]">
             {error.message}
           </p>
         </div>
       </div>
 
-      <dl className="grid min-w-0 gap-3 rounded-lg border border-[#e5e7eb] bg-white p-3 sm:grid-cols-2">
+      <dl className="grid min-w-0 gap-3 rounded-lg border border-[#e4e4e7] bg-white p-3 sm:grid-cols-2">
         <div className="min-w-0">
-          <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#666666]">
+          <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#52525b]">
             Status code
           </dt>
           <dd className="mt-1 font-mono text-xs tabular-nums text-[#111111]">
@@ -151,7 +151,7 @@ function ErrorState({
           </dd>
         </div>
         <div className="min-w-0">
-          <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#666666]">
+          <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#52525b]">
             Error code
           </dt>
           <dd className="mt-1 break-all font-mono text-xs text-[#111111]">
@@ -160,7 +160,7 @@ function ErrorState({
         </div>
       </dl>
 
-      <p className="text-xs leading-5 text-[#555555]">
+      <p className="text-xs leading-5 text-[#52525b]">
         {errorHint(error, endpoint)}
       </p>
     </div>
@@ -206,7 +206,7 @@ function TelemetryPanel({
     ? "text-red-300"
     : isPositive
       ? "text-emerald-300"
-      : "text-[#666666]";
+      : "text-[#52525b]";
   const deltaStyle = isNegative
     ? { color: "var(--sg-delta-negative)" }
     : isPositive
@@ -219,31 +219,31 @@ function TelemetryPanel({
   return (
     <section
       aria-labelledby="telemetry-heading"
-      className="min-w-0 rounded-xl border border-[#e5e7eb] bg-[#fafafa] p-4"
+      className="min-w-0 rounded-xl border border-[#e4e4e7] bg-[#fafafa] p-4"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3
           id="telemetry-heading"
-          className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#666666]"
+          className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#52525b]"
         >
           Simulation Telemetry
         </h3>
-        <span className="text-[10px] font-medium uppercase tracking-[0.12em] text-[#8a8a8a]">
+        <span className="text-[10px] font-medium uppercase tracking-[0.12em] text-[#71717a]">
           Pre/post SOL · CPI
         </span>
       </div>
 
       <dl className="mt-3 grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-3">
-        <div className="min-w-0 rounded-lg border border-[#e5e7eb] bg-white p-3">
-          <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#8a8a8a]">
+        <div className="min-w-0 rounded-lg border border-[#e4e4e7] bg-white p-3">
+          <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#71717a]">
             Instruction Count
           </dt>
           <dd className="mt-1 font-mono text-base font-semibold tracking-[-0.02em] tabular-nums text-[#111111] sm:text-lg">
             {telemetry.instruction_count} {instructionLabel}
           </dd>
         </div>
-        <div className="min-w-0 rounded-lg border border-[#e5e7eb] bg-white p-3">
-          <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#8a8a8a]">
+        <div className="min-w-0 rounded-lg border border-[#e4e4e7] bg-white p-3">
+          <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#71717a]">
             SOL Balance Delta
           </dt>
           <dd
@@ -254,8 +254,8 @@ function TelemetryPanel({
             {formatSol(delta, true)}
           </dd>
         </div>
-        <div className="col-span-2 min-w-0 rounded-lg border border-[#e5e7eb] bg-white p-3 sm:col-span-1">
-          <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#8a8a8a]">
+        <div className="col-span-2 min-w-0 rounded-lg border border-[#e4e4e7] bg-white p-3 sm:col-span-1">
+          <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#71717a]">
             CPI Programs
           </dt>
           <dd className="mt-1 font-mono text-base font-semibold tracking-[-0.02em] tabular-nums text-[#111111] sm:text-lg">
@@ -264,11 +264,11 @@ function TelemetryPanel({
         </div>
       </dl>
 
-      <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[11px] text-[#8a8a8a]">
+      <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[11px] text-[#71717a]">
         <span>
           Pre{" "}
           <span
-            className="text-[#444444]"
+            className="text-[#3f3f46]"
             title={`${telemetry.pre_sol_lamports} lamports`}
           >
             {formatSol(telemetry.pre_sol_lamports)}
@@ -277,7 +277,7 @@ function TelemetryPanel({
         <span>
           Post{" "}
           <span
-            className="text-[#444444]"
+            className="text-[#3f3f46]"
             title={`${telemetry.post_sol_lamports} lamports`}
           >
             {formatSol(telemetry.post_sol_lamports)}
@@ -286,16 +286,16 @@ function TelemetryPanel({
       </div>
 
       <div className="mt-3.5">
-        <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#8a8a8a]">
+        <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#71717a]">
           Nested CPI Programs
         </p>
         {telemetry.cpi_programs.length === 0 ? (
-          <p className="mt-1.5 text-xs text-[#8a8a8a]">None detected</p>
+          <p className="mt-1.5 text-xs text-[#71717a]">None detected</p>
         ) : (
           <ul className="mt-2 flex flex-wrap gap-1.5">
             {telemetry.cpi_programs.map((programId, index) => (
               <li key={`${programId}-${index}`} className="min-w-0 max-w-full">
-                <code className="block break-all rounded border border-[#e5e7eb] bg-white px-2 py-0.5 font-mono text-[10.5px] text-[#333333]">
+                <code className="block break-all rounded border border-[#e4e4e7] bg-white px-2 py-0.5 font-mono text-[10.5px] text-[#27272a]">
                   {programId}
                 </code>
               </li>
@@ -306,12 +306,12 @@ function TelemetryPanel({
 
       {tokenBalanceDiffs.length > 0 ? (
         <div className="mt-3.5">
-          <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#8a8a8a]">
+          <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#71717a]">
             Token Balance Diffs
           </p>
-          <div className="mt-2 w-full min-w-0 max-w-full overflow-x-auto rounded-lg border border-[#e5e7eb] bg-white">
+          <div className="mt-2 w-full min-w-0 max-w-full overflow-x-auto rounded-lg border border-[#e4e4e7] bg-white">
             <table className="w-full border-collapse text-left font-mono text-[11px]">
-              <thead className="bg-[#fafafa] text-[#8a8a8a]">
+              <thead className="bg-[#fafafa] text-[#71717a]">
                 <tr>
                   <th scope="col" className="px-2.5 py-1.5 font-semibold">
                     Mint
@@ -340,22 +340,22 @@ function TelemetryPanel({
                 {tokenBalanceDiffs.map((diff, index) => {
                   const isZero = /^-?0+$/.test(diff.delta);
                   const deltaClass = isZero
-                    ? "text-[#666666]"
+                    ? "text-[#52525b]"
                     : diff.delta.startsWith("-")
                       ? "text-[#b91c1c]"
                       : "text-[#047857]";
                   return (
                     <tr
                       key={`${diff.mint}-${index}`}
-                      className="border-t border-[#f0f0f0]"
+                      className="border-t border-[#f4f4f5]"
                     >
-                      <td className="max-w-[16rem] px-2.5 py-1.5 align-top text-[#333333]">
+                      <td className="max-w-[16rem] px-2.5 py-1.5 align-top text-[#27272a]">
                         <code className="break-all">{diff.mint}</code>
                       </td>
-                      <td className="px-2.5 py-1.5 text-right align-top tabular-nums text-[#555555]">
+                      <td className="px-2.5 py-1.5 text-right align-top tabular-nums text-[#52525b]">
                         {diff.pre_amount}
                       </td>
-                      <td className="px-2.5 py-1.5 text-right align-top tabular-nums text-[#555555]">
+                      <td className="px-2.5 py-1.5 text-right align-top tabular-nums text-[#52525b]">
                         {diff.post_amount}
                       </td>
                       <td
@@ -393,25 +393,25 @@ function ReportState({ report }: { report: RiskReport }) {
       >
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0">
-            <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#666666]">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#52525b]">
               Verdict
             </p>
             <div className="mt-2">
               <SeverityBadge severity={report.severity} />
             </div>
-            <p className="mt-2 max-w-md text-xs leading-5 text-[#555555]">
+            <p className="mt-2 max-w-md text-xs leading-5 text-[#52525b]">
               {verdictSummary}
             </p>
           </div>
           <div className="shrink-0">
-            <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#666666]">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#52525b]">
               Risk score
             </p>
             <div className="mt-1 flex items-baseline gap-1.5">
               <span className="font-mono text-4xl font-semibold leading-none tracking-[-0.04em] tabular-nums text-[#111111]">
                 {report.score}
               </span>
-              <span className="font-mono text-xs text-[#8a8a8a]">/ 100</span>
+              <span className="font-mono text-xs text-[#71717a]">/ 100</span>
             </div>
           </div>
         </div>
@@ -430,7 +430,7 @@ function ReportState({ report }: { report: RiskReport }) {
               style={{ width: `${clampedScore}%` }}
             />
           </div>
-          <div className="mt-1.5 flex justify-between gap-2 font-mono text-[10px] text-[#8a8a8a]">
+          <div className="mt-1.5 flex justify-between gap-2 font-mono text-[10px] text-[#71717a]">
             <span>0 · Safe</span>
             <span>25 · Caution</span>
             <span>65 · CriticalBlock</span>
@@ -442,20 +442,20 @@ function ReportState({ report }: { report: RiskReport }) {
 
       <section aria-label="Findings" className="min-w-0">
         <div className="mb-2.5 flex items-center justify-between gap-3">
-          <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#666666]">
+          <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#52525b]">
             Findings
           </h3>
-          <span className="rounded-full border border-[#e5e7eb] bg-[#fafafa] px-2.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-[#555555]">
+          <span className="rounded-full border border-[#e4e4e7] bg-[#fafafa] px-2.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-[#52525b]">
             {findingCount}
           </span>
         </div>
 
         {findingCount === 0 ? (
-          <div className="rounded-xl border border-[#e5e7eb] bg-[#fafafa] px-4 py-6 text-center">
+          <div className="rounded-xl border border-[#e4e4e7] bg-[#fafafa] px-4 py-6 text-center">
             <p className="text-[13px] font-semibold text-[#111111]">
               No rule violations detected.
             </p>
-            <p className="mt-1 text-xs text-[#666666]">
+            <p className="mt-1 text-xs text-[#52525b]">
               The engine returned zero findings for this snapshot.
             </p>
           </div>
@@ -464,18 +464,18 @@ function ReportState({ report }: { report: RiskReport }) {
             {report.findings.map((finding, index) => (
               <li
                 key={`${finding.rule_id}-${index}`}
-                className="min-w-0 rounded-lg border border-[#e5e7eb] bg-white p-3.5"
+                className="min-w-0 rounded-lg border border-[#e4e4e7] bg-white p-3.5"
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    <span className="font-mono text-[10px] tabular-nums text-[#8a8a8a]">
+                    <span className="font-mono text-[10px] tabular-nums text-[#71717a]">
                       #{index + 1}
                     </span>
-                    <code className="break-all rounded border border-[#e5e7eb] bg-[#fafafa] px-1.5 py-0.5 font-mono text-[10.5px] text-[#333333]">
+                    <code className="break-all rounded border border-[#e4e4e7] bg-[#fafafa] px-1.5 py-0.5 font-mono text-[10.5px] text-[#27272a]">
                       {finding.rule_id}
                     </code>
                   </div>
-                  <span className="shrink-0 rounded-full border border-[#e5e7eb] bg-[#fafafa] px-2 py-0.5 font-mono text-[10.5px] font-semibold tabular-nums text-[#333333]">
+                  <span className="shrink-0 rounded-full border border-[#e4e4e7] bg-[#fafafa] px-2 py-0.5 font-mono text-[10.5px] font-semibold tabular-nums text-[#27272a]">
                     {finding.score_impact > 0
                       ? `+${finding.score_impact}`
                       : finding.score_impact}{" "}
@@ -485,11 +485,11 @@ function ReportState({ report }: { report: RiskReport }) {
                 <p className="mt-2 text-[13px] font-semibold leading-5 text-[#111111]">
                   {finding.title}
                 </p>
-                <p className="mt-1 break-words text-[13px] leading-5 text-[#555555]">
+                <p className="mt-1 break-words text-[13px] leading-5 text-[#52525b]">
                   {finding.reason}
                 </p>
-                <details className="group mt-3 border-t border-[#f0f0f0] pt-2">
-                  <summary className="flex cursor-pointer items-center gap-1.5 rounded text-[11px] font-medium text-[#666666] transition-colors duration-150 hover:text-[#111111] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111111]/20">
+                <details className="group mt-3 border-t border-[#f4f4f5] pt-2">
+                  <summary className="flex cursor-pointer items-center gap-1.5 rounded text-[11px] font-medium text-[#52525b] transition-colors duration-150 hover:text-[#111111] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111111]/20">
                     <svg
                       viewBox="0 0 20 20"
                       fill="none"
@@ -506,7 +506,7 @@ function ReportState({ report }: { report: RiskReport }) {
                     </svg>
                     Raw details
                   </summary>
-                  <pre className="mt-2 max-w-full overflow-x-auto rounded-md border border-[#e5e7eb] bg-[#fafafa] p-3 font-mono text-[10.5px] leading-5 text-[#555555]">
+                  <pre className="mt-2 max-w-full overflow-x-auto rounded-md border border-[#e4e4e7] bg-[#fafafa] p-3 font-mono text-[10.5px] leading-5 text-[#52525b]">
                     {JSON.stringify(finding, null, 2)}
                   </pre>
                 </details>
@@ -516,7 +516,7 @@ function ReportState({ report }: { report: RiskReport }) {
         )}
       </section>
 
-      <p className="border-t border-[#f0f0f0] pt-3 text-[11px] leading-5 text-[#8a8a8a]">
+      <p className="border-t border-[#f4f4f5] pt-3 text-[11px] leading-5 text-[#71717a]">
         Deterministic evaluation by the Rust risk engine. This is not an
         on-chain transaction simulation.
       </p>
@@ -534,22 +534,22 @@ export function RiskReportPanel({
   return (
     <section
       aria-labelledby="report-heading"
-      className="flex min-w-0 flex-col rounded-xl border border-[#e5e7eb] bg-white shadow-[0_1px_2px_rgba(17,17,17,0.04)]"
+      className="flex min-w-0 flex-col rounded-xl border border-[#e4e4e7] bg-white shadow-[0_1px_2px_rgba(17,17,17,0.04)]"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e5e7eb] px-4 py-3.5 sm:px-5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e4e4e7] px-4 py-3.5 sm:px-5">
         <div className="min-w-0">
           <h2
             id="report-heading"
-            className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#666666]"
+            className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#52525b]"
           >
             Risk Report
           </h2>
-          <p className="mt-0.5 text-xs text-[#8a8a8a]">
+          <p className="mt-0.5 text-xs text-[#71717a]">
             Live response from POST {endpoint}
           </p>
         </div>
         {report && !loading && lastRunAt ? (
-          <span className="font-mono text-[10.5px] tabular-nums text-[#8a8a8a]">
+          <span className="font-mono text-[10.5px] tabular-nums text-[#71717a]">
             Completed {lastRunAt}
           </span>
         ) : null}

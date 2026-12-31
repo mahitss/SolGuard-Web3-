@@ -68,14 +68,14 @@ export function Playground({
   return (
     <form
       onSubmit={handleSubmit}
-      className="flex min-w-0 flex-col gap-4 rounded-xl border border-[#e5e7eb] bg-white p-4 shadow-[0_1px_2px_rgba(17,17,17,0.04)] sm:p-5"
+      className="flex min-w-0 flex-col gap-4 rounded-xl border border-[#e4e4e7] bg-white p-4 shadow-[0_1px_2px_rgba(17,17,17,0.04)] sm:p-5"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#666666]">
+          <h2 className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#52525b]">
             Evaluate Playground
           </h2>
-          <p className="mt-1 text-xs leading-5 text-[#8a8a8a]">
+          <p className="mt-1 text-xs leading-5 text-[#71717a]">
             {isRawTx
               ? "Paste a base64-encoded legacy Solana transaction and evaluate it through the gateway."
               : "Edit the request body and validate it locally before sending it to the gateway."}
@@ -84,7 +84,7 @@ export function Playground({
         <div
           role="group"
           aria-label="Input mode"
-          className="inline-flex shrink-0 rounded-lg border border-[#e5e7eb] bg-[#f3f4f6] p-0.5"
+          className="inline-flex shrink-0 rounded-lg border border-[#e4e4e7] bg-[#f4f4f5] p-0.5"
         >
           <button
             type="button"
@@ -93,7 +93,7 @@ export function Playground({
             className={`${toggleClass} ${
               !isRawTx
                 ? "bg-white text-[#111111] shadow-[0_1px_2px_rgba(17,17,17,0.08)]"
-                : "text-[#666666] hover:text-[#111111]"
+                : "text-[#52525b] hover:text-[#111111]"
             }`}
           >
             Snapshot JSON
@@ -105,7 +105,7 @@ export function Playground({
             className={`${toggleClass} ${
               isRawTx
                 ? "bg-white text-[#111111] shadow-[0_1px_2px_rgba(17,17,17,0.08)]"
-                : "text-[#666666] hover:text-[#111111]"
+                : "text-[#52525b] hover:text-[#111111]"
             }`}
           >
             Raw Base64 Tx
@@ -115,7 +115,7 @@ export function Playground({
 
       {isRawTx ? (
         <div className="flex min-w-0 flex-col gap-3.5">
-          <div className="rounded-lg border border-[#e5e7eb] bg-[#fafafa] px-3.5 py-3 text-xs leading-5 text-[#555555]">
+          <div className="rounded-lg border border-[#e4e4e7] bg-[#fafafa] px-3.5 py-3 text-xs leading-5 text-[#52525b]">
             <p className="font-semibold text-[#111111]">Raw wire bytes only</p>
             <p className="mt-1">
               The Rust engine decodes legacy and versioned v0 transaction wire
@@ -124,14 +124,14 @@ export function Playground({
               <span className="font-semibold text-[#111111]">not</span> include
               live SOL balances, CPI calls, or closed-account rent, so balance-
               and CPI-based findings (for example{" "}
-              <code className="font-mono text-[#333333]">FULL_SOL_DRAIN</code>{" "}
+              <code className="font-mono text-[#27272a]">FULL_SOL_DRAIN</code>{" "}
               or{" "}
-              <code className="font-mono text-[#333333]">
+              <code className="font-mono text-[#27272a]">
                 UNKNOWN_PROGRAM_CPI
               </code>
               ) cannot be inferred from a raw transaction alone. Offline v0
               transactions that reference Address Lookup Table accounts return{" "}
-              <code className="font-mono text-[#333333]">
+              <code className="font-mono text-[#27272a]">
                 unresolved_lookup_account
               </code>
               .
@@ -139,18 +139,18 @@ export function Playground({
             {simulateRpc ? (
               <p className="mt-1.5">
                 With{" "}
-                <code className="font-mono text-[#333333]">simulate_rpc</code>{" "}
+                <code className="font-mono text-[#27272a]">simulate_rpc</code>{" "}
                 enabled, the engine also fetches pre/post SOL lamport balances
                 via{" "}
-                <code className="font-mono text-[#333333]">getBalance</code>{" "}
+                <code className="font-mono text-[#27272a]">getBalance</code>{" "}
                 and{" "}
-                <code className="font-mono text-[#333333]">
+                <code className="font-mono text-[#27272a]">
                   simulateTransaction
                 </code>{" "}
                 on its configured SOLANA_RPC_URL so balance-diff rules can fire
                 on real transactions. For v0 transactions, declared Address
                 Lookup Tables are resolved via{" "}
-                <code className="font-mono text-[#333333]">
+                <code className="font-mono text-[#27272a]">
                   getMultipleAccounts
                 </code>{" "}
                 first.
@@ -158,22 +158,22 @@ export function Playground({
             ) : (
               <p className="mt-1.5">
                 Enable{" "}
-                <code className="font-mono text-[#333333]">simulate_rpc</code>{" "}
+                <code className="font-mono text-[#27272a]">simulate_rpc</code>{" "}
                 below to enrich with live RPC simulation (requires
                 SOLANA_RPC_URL on the engine).
               </p>
             )}
           </div>
 
-          <div className="overflow-hidden rounded-lg border border-[#e5e7eb] bg-white transition-colors duration-150 focus-within:border-[#111111] focus-within:ring-2 focus-within:ring-[#111111]/10">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e5e7eb] bg-[#fafafa] px-3 py-2">
+          <div className="overflow-hidden rounded-lg border border-[#e4e4e7] bg-white transition-colors duration-150 focus-within:border-[#111111] focus-within:ring-2 focus-within:ring-[#111111]/10">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e4e4e7] bg-[#fafafa] px-3 py-2">
               <label
                 htmlFor="tx-base64"
-                className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#555555]"
+                className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#52525b]"
               >
                 Transaction base64
               </label>
-              <span className="font-mono text-[11px] tabular-nums text-[#8a8a8a]">
+              <span className="font-mono text-[11px] tabular-nums text-[#71717a]">
                 {decodeValidation.bytes.toLocaleString()} /{" "}
                 {MAX_REQUEST_BYTES.toLocaleString()} bytes
               </span>
@@ -196,17 +196,17 @@ export function Playground({
               rows={8}
               aria-invalid={decodeValidation.error !== null}
               aria-describedby="request-validation"
-              className="block h-[12rem] w-full resize-y bg-white p-3 font-mono text-[12.5px] leading-5 text-[#111111] outline-none placeholder:text-[#9ca3af]"
+              className="block h-[12rem] w-full resize-y bg-white p-3 font-mono text-[12.5px] leading-5 text-[#111111] outline-none placeholder:text-[#a1a1aa]"
             />
           </div>
 
           <div className="flex flex-col gap-1.5">
             <label
               htmlFor="decode-allowlist"
-              className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#666666]"
+              className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#52525b]"
             >
               Allowlist{" "}
-              <span className="font-normal normal-case tracking-normal text-[#8a8a8a]">
+              <span className="font-normal normal-case tracking-normal text-[#71717a]">
                 (optional, comma-separated addresses)
               </span>
             </label>
@@ -219,15 +219,15 @@ export function Playground({
               spellCheck={false}
               autoCapitalize="off"
               autoCorrect="off"
-              className="h-9 w-full rounded-md border border-[#e5e7eb] bg-white px-2.5 font-mono text-xs text-[#111111] placeholder:text-[#9ca3af] transition-colors duration-150 focus:border-[#111111] focus:outline-none focus:ring-2 focus:ring-[#111111]/10"
+              className="h-9 w-full rounded-md border border-[#e4e4e7] bg-white px-2.5 font-mono text-xs text-[#111111] placeholder:text-[#a1a1aa] transition-colors duration-150 focus:border-[#111111] focus:outline-none focus:ring-2 focus:ring-[#111111]/10"
             />
-            <p className="text-[11px] leading-5 text-[#8a8a8a]">
+            <p className="text-[11px] leading-5 text-[#71717a]">
               Used for authority targets, delegate spenders, and allowlisted
               programs. Leave empty to evaluate with no allowlist.
             </p>
           </div>
 
-          <div className="rounded-lg border border-[#e5e7eb] bg-[#fafafa] px-3.5 py-3">
+          <div className="rounded-lg border border-[#e4e4e7] bg-[#fafafa] px-3.5 py-3">
             <label
               htmlFor="simulate-rpc"
               className="flex cursor-pointer select-none items-center gap-2"
@@ -237,13 +237,13 @@ export function Playground({
                 type="checkbox"
                 checked={simulateRpc}
                 onChange={(event) => onSimulateRpcChange(event.target.checked)}
-                className="h-4 w-4 rounded border-[#c7cbd1] accent-[#111111] focus:ring-[#111111]/20"
+                className="h-4 w-4 rounded border-[#d4d4d8] accent-[#111111] focus:ring-[#111111]/20"
               />
               <span className="text-[13px] font-medium text-[#111111]">
                 Enrich with live RPC simulation (simulate_rpc)
               </span>
             </label>
-            <p className="mt-1.5 text-xs leading-5 text-[#666666]">
+            <p className="mt-1.5 text-xs leading-5 text-[#52525b]">
               {simulateRpc
                 ? "Requests getBalance + simulateTransaction on the engine's configured SOLANA_RPC_URL to compute pre/post SOL balance diffs. Requires SOLANA_RPC_URL on the engine; otherwise the gateway returns 503 rpc_not_configured."
                 : "Offline wire decoding only — no live SOL balances or CPI signals are fetched."}
@@ -253,7 +253,7 @@ export function Playground({
       ) : (
         <>
           <div className="flex flex-col gap-2">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#666666]">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#52525b]">
               Sample payloads
             </p>
             <div className="flex flex-wrap gap-1.5">
@@ -269,7 +269,7 @@ export function Playground({
                     className={`max-w-full rounded-full border px-3 py-1 text-left text-[11px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111111]/20 ${
                       active
                         ? "border-[#111111] bg-[#111111] text-white"
-                        : "border-[#e5e7eb] bg-white text-[#444444] hover:border-[#c7cbd1] hover:bg-[#fafafa] hover:text-[#111111]"
+                        : "border-[#e4e4e7] bg-white text-[#3f3f46] hover:border-[#d4d4d8] hover:bg-[#fafafa] hover:text-[#111111]"
                     }`}
                   >
                     {preset.label}
@@ -277,22 +277,22 @@ export function Playground({
                 );
               })}
             </div>
-            <p className="text-[11px] leading-5 text-[#8a8a8a]">
+            <p className="text-[11px] leading-5 text-[#71717a]">
               {activePreset
                 ? activePreset.summary
                 : "Templates only — edit the JSON freely before submitting."}
             </p>
           </div>
 
-          <div className="overflow-hidden rounded-lg border border-[#e5e7eb] bg-white transition-colors duration-150 focus-within:border-[#111111] focus-within:ring-2 focus-within:ring-[#111111]/10">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e5e7eb] bg-[#fafafa] px-3 py-2">
+          <div className="overflow-hidden rounded-lg border border-[#e4e4e7] bg-white transition-colors duration-150 focus-within:border-[#111111] focus-within:ring-2 focus-within:ring-[#111111]/10">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e4e4e7] bg-[#fafafa] px-3 py-2">
               <label
                 htmlFor="evaluate-request"
-                className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#555555]"
+                className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#52525b]"
               >
                 EvaluateRequest JSON
               </label>
-              <div className="flex items-center gap-2.5 text-[11px] text-[#8a8a8a]">
+              <div className="flex items-center gap-2.5 text-[11px] text-[#71717a]">
                 <span className="font-mono tabular-nums">
                   {validation.bytes.toLocaleString()} /{" "}
                   {MAX_REQUEST_BYTES.toLocaleString()} bytes
@@ -301,7 +301,7 @@ export function Playground({
                   type="button"
                   onClick={onFormat}
                   disabled={validation.value === null}
-                  className="rounded border border-[#e5e7eb] bg-white px-2 py-0.5 text-[11px] font-medium text-[#555555] transition-colors duration-150 hover:border-[#c7cbd1] hover:text-[#111111] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111111]/20 disabled:cursor-not-allowed disabled:opacity-40"
+                  className="rounded border border-[#e4e4e7] bg-white px-2 py-0.5 text-[11px] font-medium text-[#52525b] transition-colors duration-150 hover:border-[#d4d4d8] hover:text-[#111111] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111111]/20 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   Format
                 </button>
@@ -339,7 +339,7 @@ export function Playground({
             <span>{activeValidation.error}</span>
           </p>
         ) : (
-          <p className="flex items-center gap-2 text-xs leading-5 text-[#666666]">
+          <p className="flex items-center gap-2 text-xs leading-5 text-[#52525b]">
             <span aria-hidden="true" className="font-mono font-bold">
               ✓
             </span>
@@ -352,19 +352,19 @@ export function Playground({
         )}
       </div>
 
-      <div className="flex flex-col gap-3 border-t border-[#f0f0f0] pt-3.5 sm:flex-row sm:items-center sm:justify-between">
-        <p className="text-[11px] leading-5 text-[#8a8a8a]">
+      <div className="flex flex-col gap-3 border-t border-[#f4f4f5] pt-3.5 sm:flex-row sm:items-center sm:justify-between">
+        <p className="text-[11px] leading-5 text-[#71717a]">
           Sends{" "}
-          <code className="font-mono text-[#666666]">
+          <code className="font-mono text-[#52525b]">
             {isRawTx ? "POST /v1/decode-evaluate" : "POST /v1/simulate"}
           </code>{" "}
           through{" "}
-          <code className="font-mono text-[#666666]">@solguard/sdk</code>.
+          <code className="font-mono text-[#52525b]">@solguard/sdk</code>.
         </p>
         <button
           type="submit"
           disabled={loading || activeValidation.value === null}
-          className="inline-flex h-10 min-w-44 shrink-0 items-center justify-center gap-2 rounded-md bg-[#111111] px-4 text-[13px] font-semibold text-white transition-colors duration-150 hover:bg-[#2a2a2a] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111111]/30 focus-visible:ring-offset-2 focus-visible:ring-offset-white disabled:cursor-not-allowed disabled:bg-[#e5e7eb] disabled:text-[#8a8a8a]"
+          className="inline-flex h-10 min-w-44 shrink-0 items-center justify-center gap-2 rounded-md bg-[#111111] px-4 text-[13px] font-semibold text-white transition-colors duration-150 hover:bg-[#27272a] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111111]/30 focus-visible:ring-offset-2 focus-visible:ring-offset-white disabled:cursor-not-allowed disabled:bg-[#e4e4e7] disabled:text-[#71717a]"
         >
           {loading ? (
             <>

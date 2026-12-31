@@ -1826,6 +1826,46 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 
 - Changes remain local on `feat/sg-m018-1-ui-overhaul`; merge and push are intentionally pending review.
 
+## SG-M019.1 - Full Product Website Redesign (`web/`)
+
+**Status:** Complete (local branch `feat/sg-m019-1-product-website`; not merged or pushed)
+
+**Date:** 2026-12-31
+
+**Base:** `main` at `f612298` (SG-M018.1). Created `feat/sg-m019-1-product-website` from `main`. Scope limited to `web/` plus this ledger entry; zero changes under `engine/`, `gateway/`, `sdk/`, and zero new npm dependencies.
+
+**Delivered - full product website with embedded simulator workbench:**
+
+- Sticky top navbar with inline SolGuard shield mark, centered anchor navigation (Simulator, Capabilities, How It Works, Pricing), live Gateway/Engine health badges with Refresh, API Key dialog trigger, and Launch Console CTA.
+- Editorial hero with eyebrow badge (`Solana Pre-Execution Firewall · v0.2.0`), display headline, product subtitle, primary/secondary CTAs, and four-item trust strip.
+- Elevated `#simulator` workbench frame with macOS-style window chrome, `solguard-console` label, live status pill, inline in-memory `#api-key` field, and the existing Snapshot JSON / Raw Base64 Playground and Risk Report panels preserved.
+- Capabilities bento grid with six monochrome inline-SVG cards covering v0/LUT resolution, RPC SOL/SPL balance diffs, CPI call-graph extraction, 8 deterministic risk rules, TypeScript SDK & Go gateway, and Prometheus/Postgres readiness.
+- Three-step How It Works flow with subtle dividers and a copyable `@solguard/sdk` code snippet block on dark zinc `#18181B`.
+- Pricing & Billing section with balanced Free/Pro cards, checklists, Test Mode / Preview badge, validated `NEXT_PUBLIC_DODO_CHECKOUT_URL` checkout link or disabled upgrade fallback, and the existing Check Plan Status lookup bar.
+- Minimal footer with SolGuard mark, tagline, anchor links, and GitHub link.
+- New API Key dialog (`ApiKeyDialog`) bound to the same React-memory API key state; includes Escape/backdrop close, Clear key, and memory-only copy.
+
+**Security checks:**
+
+- `X-API-Key` and `account_id` remain React-memory only; no `localStorage`/`sessionStorage` writes in application code.
+- No `dangerouslySetInnerHTML` usage added.
+- `NEXT_PUBLIC_DODO_CHECKOUT_URL` validation remains restricted to `http:`/`https:` with `noopener noreferrer` on external checkout links.
+- No new npm packages or lockfile changes; all iconography is inline SVG.
+
+**Verification evidence:**
+
+| Check | Working directory | Command | Result |
+| --- | --- | --- | --- |
+| Typecheck | `web/` | `pnpm typecheck` | Pass - `tsc --noEmit`, exit 0 |
+| Production build | `web/` | `pnpm build` | Pass - Next.js 16.5.3 build, 4/4 static pages, exit 0 |
+| Playwright E2E | `web/` | `pnpm test:e2e` | Pass - 18/18 tests (desktop 9/9, mobile 9/9), exit 0 |
+| Overflow checks | temp Playwright harness | 1440x900, 390x844, and 375x812 across initial, API Key dialog, CriticalBlock report, raw mode, and pricing | Pass - `scrollWidth == clientWidth` in all states; no console errors |
+| Diff hygiene | repository root | `git diff --check` | Pass - no whitespace errors |
+
+**Known limitations / remaining:**
+
+- Changes remain local on `feat/sg-m019-1-product-website`; merge and push are intentionally pending review.
+
 ## Update protocol
 
 1. Record each milestone with its scope, status, and date.

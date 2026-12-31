@@ -2,19 +2,20 @@
 
 :root {
   color-scheme: light;
-  --sg-canvas: #f7f7f8;
+  --sg-canvas: #fafafa;
   --sg-card: #ffffff;
   --sg-ink: #111111;
-  --sg-muted: #666666;
-  --sg-faint: #8a8a8a;
-  --sg-line: #e5e7eb;
-  --sg-subtle: #fafafa;
+  --sg-muted: #52525b;
+  --sg-faint: #71717a;
+  --sg-line: #e4e4e7;
+  --sg-subtle: #f4f4f5;
   --sg-delta-negative: #b91c1c;
   --sg-delta-positive: #047857;
 }
 
 html {
   background-color: var(--sg-canvas);
+  scroll-behavior: smooth;
 }
 
 body {
@@ -27,7 +28,7 @@ textarea {
 }
 
 * {
-  scrollbar-color: #c7cbd1 var(--sg-canvas);
+  scrollbar-color: #d4d4d8 var(--sg-canvas);
 }
 
 summary {
@@ -36,6 +37,23 @@ summary {
 
 summary::-webkit-details-marker {
   display: none;
+}
+
+.sg-hero-grid {
+  background-image:
+    linear-gradient(to right, rgba(17, 17, 17, 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(17, 17, 17, 0.05) 1px, transparent 1px);
+  background-size: 56px 56px;
+  -webkit-mask-image: radial-gradient(
+    ellipse 72% 62% at 50% 32%,
+    #000 18%,
+    transparent 78%
+  );
+  mask-image: radial-gradient(
+    ellipse 72% 62% at 50% 32%,
+    #000 18%,
+    transparent 78%
+  );
 }
 
 @keyframes sg-fade-in {
@@ -54,6 +72,10 @@ summary::-webkit-details-marker {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
   *,
   *::before,
   *::after {
