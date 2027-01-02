@@ -1,6 +1,6 @@
-"use client";
+'use client';
 
-import { useEffect, useState } from "react";
+import { useEffect, useState } from 'react';
 
 export default function Error({
   error,
@@ -32,7 +32,7 @@ export default function Error({
       >
         Try again
       </button>
-      {process.env.NODE_ENV === "development" && (
+      {process.env.NODE_ENV === 'development' && (
         <pre className="mt-4 text-left text-[11px] text-[#52525b]/60 overflow-x-auto">
           {error.message}
         </pre>

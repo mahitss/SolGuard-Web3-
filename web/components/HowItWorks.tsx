@@ -1,25 +1,25 @@
-"use client";
+'use client';
 
-import { useState } from "react";
+import { useState } from 'react';
 
 const STEPS = [
   {
-    number: "01",
-    title: "Encode or Fetch",
+    number: '01',
+    title: 'Encode or Fetch',
     description:
-      "Paste a base64 wire transaction or compose a deterministic EvaluateRequest snapshot in the playground.",
+      'Paste a base64 wire transaction or compose a deterministic EvaluateRequest snapshot in the playground.',
   },
   {
-    number: "02",
-    title: "Decode & Simulate",
+    number: '02',
+    title: 'Decode & Simulate',
     description:
-      "The gateway resolves lookup tables, enriches RPC SOL and SPL balance diffs, and forwards to the Rust engine.",
+      'The gateway resolves lookup tables, enriches RPC SOL and SPL balance diffs, and forwards to the Rust engine.',
   },
   {
-    number: "03",
-    title: "Enforce Verdict",
+    number: '03',
+    title: 'Enforce Verdict',
     description:
-      "Receive a 0–100 risk score, structured findings, and a Safe, Caution, or CriticalBlock decision before signing.",
+      'Receive a 0–100 risk score, structured findings, and a Safe, Caution, or CriticalBlock decision before signing.',
   },
 ];
 
@@ -66,26 +66,21 @@ export function HowItWorks() {
             Three steps from wire bytes to a confident verdict.
           </h2>
           <p className="mt-3 text-sm leading-6 text-[#52525b] sm:text-base">
-            Deterministic by design. The same request produces the same report
-            every time, with no hidden heuristics.
+            Deterministic by design. The same request produces the same report every time, with no
+            hidden heuristics.
           </p>
         </div>
 
         <ol className="mt-10 grid gap-6 md:grid-cols-3 md:gap-0 md:divide-x md:divide-[#e4e4e7]">
           {STEPS.map((step) => (
-            <li
-              key={step.number}
-              className="min-w-0 md:px-7 md:first:pl-0 md:last:pr-0"
-            >
+            <li key={step.number} className="min-w-0 md:px-7 md:first:pl-0 md:last:pr-0">
               <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#e4e4e7] bg-white font-mono text-[11px] font-semibold tabular-nums text-[#111111]">
                 {step.number}
               </span>
               <h3 className="mt-4 text-base font-semibold tracking-[-0.02em] text-[#111111]">
                 {step.title}
               </h3>
-              <p className="mt-2 text-[13px] leading-6 text-[#52525b]">
-                {step.description}
-              </p>
+              <p className="mt-2 text-[13px] leading-6 text-[#52525b]">{step.description}</p>
             </li>
           ))}
         </ol>
@@ -105,12 +100,10 @@ export function HowItWorks() {
             <button
               type="button"
               onClick={() => void handleCopy()}
-              aria-label={
-                copied ? "SDK snippet copied" : "Copy SDK code snippet"
-              }
+              aria-label={copied ? 'SDK snippet copied' : 'Copy SDK code snippet'}
               className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-white/10 bg-white/5 px-2.5 text-[11px] font-medium text-[#e4e4e7] transition-colors duration-150 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/30"
             >
-              {copied ? "Copied" : "Copy"}
+              {copied ? 'Copied' : 'Copy'}
             </button>
           </div>
           <pre className="overflow-x-auto p-4 font-mono text-[12px] leading-6 text-[#e4e4e7] sm:p-5 sm:text-[12.5px]">

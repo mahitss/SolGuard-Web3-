@@ -1,5 +1,5 @@
-import { SolGuardApiError, SolGuardClient } from "@solguard/sdk";
-import type { SolGuardClientOptions } from "@solguard/sdk";
+import { SolGuardApiError, SolGuardClient } from '@solguard/sdk';
+import type { SolGuardClientOptions } from '@solguard/sdk';
 
 export const GATEWAY_TIMEOUT_MS = 8_000;
 
@@ -20,7 +20,7 @@ let initialized = false;
 
 function readPublicGatewayUrl(): string | undefined {
   const raw = process.env.NEXT_PUBLIC_GATEWAY_URL;
-  if (typeof raw !== "string") {
+  if (typeof raw !== 'string') {
     return undefined;
   }
   const trimmed = raw.trim();
@@ -37,8 +37,8 @@ export function toConsoleApiError(error: unknown): ConsoleApiError {
   }
   return {
     status: 0,
-    code: "unexpected_error",
-    message: "An unexpected client error occurred while contacting the gateway.",
+    code: 'unexpected_error',
+    message: 'An unexpected client error occurred while contacting the gateway.',
   };
 }
 
@@ -66,7 +66,7 @@ function buildGatewayClient(apiKey?: string): GatewayClientSetup {
  * NEXT_PUBLIC_* variables.
  */
 export function getGatewayClient(apiKey?: string): GatewayClientSetup {
-  const trimmedApiKey = typeof apiKey === "string" ? apiKey.trim() : "";
+  const trimmedApiKey = typeof apiKey === 'string' ? apiKey.trim() : '';
   if (trimmedApiKey.length > 0) {
     return buildGatewayClient(trimmedApiKey);
   }

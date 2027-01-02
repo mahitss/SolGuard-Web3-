@@ -1,16 +1,14 @@
-import type { Metadata } from "next";
+import type { Metadata } from 'next';
 
 export const metadata: Metadata = {
-  title: "Page Not Found — SolGuard",
-  description: "The page you are looking for does not exist.",
+  title: 'Page Not Found — SolGuard',
+  description: 'The page you are looking for does not exist.',
 };
 
 export default function NotFound() {
   return (
     <main className="mx-auto w-full max-w-[720px] px-6 py-12 text-center">
-      <h1 className="text-[20px] font-semibold tracking-tight text-[#111111]">
-        Page not found
-      </h1>
+      <h1 className="text-[20px] font-semibold tracking-tight text-[#111111]">Page not found</h1>
       <p className="mt-2 text-[14px] leading-7 text-[#52525b]">
         The page you are looking for does not exist.
       </p>

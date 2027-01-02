@@ -1,6 +1,6 @@
-import { NextResponse } from "next/server";
+import { NextResponse } from 'next/server';
 
-export const dynamic = "force-dynamic";
+export const dynamic = 'force-dynamic';
 
 // Simple in-memory rate limiter: 5 submissions per 5 minutes per IP
 const rateLimitMap = new Map<string, { count: number; resetAt: number }>();
@@ -44,14 +44,14 @@ async function sendEmail({
 
   if (resendKey) {
     try {
-      const res = await fetch("https://api.resend.com/emails", {
-        method: "POST",
+      const res = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
         headers: {
           Authorization: `Bearer ${resendKey}`,
-          "Content-Type": "application/json",
+          'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          from: "SolGuard <noreply@solguard-web.vercel.app>",
+          from: 'SolGuard <noreply@solguard-web.vercel.app>',
           to: [to],
           subject,
           text,
@@ -69,19 +69,19 @@ async function sendEmail({
 
   if (sendgridKey) {
     try {
-      const res = await fetch("https://api.sendgrid.com/v3/mail/send", {
-        method: "POST",
+      const res = await fetch('https://api.sendgrid.com/v3/mail/send', {
+        method: 'POST',
         headers: {
           Authorization: `Bearer ${sendgridKey}`,
-          "Content-Type": "application/json",
+          'Content-Type': 'application/json',
         },
         body: JSON.stringify({
           personalizations: [{ to: [{ email: to }] }],
-          from: { email: "noreply@solguard-web.vercel.app", name: "SolGuard" },
+          from: { email: 'noreply@solguard-web.vercel.app', name: 'SolGuard' },
           subject,
           content: [
-            { type: "text/plain", value: text },
-            ...(html ? [{ type: "text/html", value: html }] : []),
+            { type: 'text/plain', value: text },
+            ...(html ? [{ type: 'text/html', value: html }] : []),
           ],
         }),
       });
@@ -96,27 +96,25 @@ async function sendEmail({
 
   // No provider configured: log and accept (for local development).
   // eslint-disable-next-line no-console
-  console.log(
-    `[contact] to=${to} subject=${subject} text_len=${text?.length ?? 0}`,
-  );
+  console.log(`[contact] to=${to} subject=${subject} text_len=${text?.length ?? 0}`);
   return { ok: true };
 }
 
 export async function POST(req: Request) {
   try {
-    const forwarded = req.headers.get("x-forwarded-for");
-    const ip = forwarded ? forwarded.split(",")[0].trim() : "unknown";
+    const forwarded = req.headers.get('x-forwarded-for');
+    const ip = forwarded ? forwarded.split(',')[0].trim() : 'unknown';
 
     const limit = checkRateLimit(ip);
     if (!limit.allowed) {
       return NextResponse.json(
         {
           error: {
-            code: "rate_limited",
+            code: 'rate_limited',
             message: `Too many requests. Retry after ${limit.retryAfter ?? 5} seconds.`,
           },
         },
-        { status: 429 },
+        { status: 429 }
       );
     }
 
@@ -127,29 +125,29 @@ export async function POST(req: Request) {
       message?: string;
     };
 
-    if (!name || typeof name !== "string" || name.trim().length < 2) {
+    if (!name || typeof name !== 'string' || name.trim().length < 2) {
       return NextResponse.json(
-        { error: { code: "invalid_name", message: "A valid name is required." } },
-        { status: 400 },
+        { error: { code: 'invalid_name', message: 'A valid name is required.' } },
+        { status: 400 }
       );
     }
 
-    if (!email || typeof email !== "string" || !validateEmail(email)) {
+    if (!email || typeof email !== 'string' || !validateEmail(email)) {
       return NextResponse.json(
-        { error: { code: "invalid_email", message: "A valid email is required." } },
-        { status: 400 },
+        { error: { code: 'invalid_email', message: 'A valid email is required.' } },
+        { status: 400 }
       );
     }
 
-    if (!message || typeof message !== "string" || message.trim().length < 5) {
+    if (!message || typeof message !== 'string' || message.trim().length < 5) {
       return NextResponse.json(
         {
           error: {
-            code: "invalid_message",
-            message: "A valid message is required.",
+            code: 'invalid_message',
+            message: 'A valid message is required.',
           },
         },
-        { status: 400 },
+        { status: 400 }
       );
     }
 
@@ -157,21 +155,21 @@ export async function POST(req: Request) {
       return NextResponse.json(
         {
           error: {
-            code: "message_too_long",
-            message: "Message must be under 5000 characters.",
+            code: 'message_too_long',
+            message: 'Message must be under 5000 characters.',
           },
         },
-        { status: 400 },
+        { status: 400 }
       );
     }
 
     const emailResult = await sendEmail({
-      to: "support@solguard-web.vercel.app",
+      to: 'support@solguard-web.vercel.app',
       subject: `Contact form: ${name.trim()}`,
       text: `From: ${name.trim()} (${email.trim()})\n\n${message.trim()}`,
       html: `
         <p><strong>From:</strong> ${name.trim()} (${email.trim()})</p>
-        <p>${message.trim().replace(/\n/g, "<br>")}</p>
+        <p>${message.trim().replace(/\n/g, '<br>')}</p>
       `,
     });
 
@@ -182,19 +180,19 @@ export async function POST(req: Request) {
       return NextResponse.json(
         {
           error: {
-            code: "email_failed",
-            message: "Could not send message. Please try again later.",
+            code: 'email_failed',
+            message: 'Could not send message. Please try again later.',
           },
         },
-        { status: 502 },
+        { status: 502 }
       );
     }
 
     return NextResponse.json({ ok: true });
   } catch {
     return NextResponse.json(
-      { error: { code: "invalid_body", message: "Request body must be valid JSON." } },
-      { status: 400 },
+      { error: { code: 'invalid_body', message: 'Request body must be valid JSON.' } },
+      { status: 400 }
     );
   }
 }

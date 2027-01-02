@@ -1,16 +1,9 @@
-import type { FormEvent } from "react";
-import {
-  MAX_REQUEST_BYTES,
-  SAMPLE_PRESETS,
-  type SamplePreset,
-} from "../lib/samples";
-import type {
-  DecodeRequestValidation,
-  RequestValidation,
-} from "../lib/validate";
-import { Spinner } from "./Spinner";
+import type { FormEvent } from 'react';
+import { MAX_REQUEST_BYTES, SAMPLE_PRESETS, type SamplePreset } from '../lib/samples';
+import type { DecodeRequestValidation, RequestValidation } from '../lib/validate';
+import { Spinner } from './Spinner';
 
-export type PlaygroundMode = "snapshot" | "raw-tx";
+export type PlaygroundMode = 'snapshot' | 'raw-tx';
 
 interface PlaygroundProps {
   mode: PlaygroundMode;
@@ -51,7 +44,7 @@ export function Playground({
   onSubmit,
   loading,
 }: PlaygroundProps) {
-  const isRawTx = mode === "raw-tx";
+  const isRawTx = mode === 'raw-tx';
   const activeValidation = isRawTx ? decodeValidation : validation;
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -63,7 +56,7 @@ export function Playground({
   }
 
   const toggleClass =
-    "rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111111]/20";
+    'rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111111]/20';
 
   return (
     <form
@@ -77,8 +70,8 @@ export function Playground({
           </h2>
           <p className="mt-1 text-xs leading-5 text-[#71717a]">
             {isRawTx
-              ? "Paste a base64-encoded legacy Solana transaction and evaluate it through the gateway."
-              : "Edit the request body and validate it locally before sending it to the gateway."}
+              ? 'Paste a base64-encoded legacy Solana transaction and evaluate it through the gateway.'
+              : 'Edit the request body and validate it locally before sending it to the gateway.'}
           </p>
         </div>
         <div
@@ -89,11 +82,11 @@ export function Playground({
           <button
             type="button"
             aria-pressed={!isRawTx}
-            onClick={() => onModeChange("snapshot")}
+            onClick={() => onModeChange('snapshot')}
             className={`${toggleClass} ${
               !isRawTx
-                ? "bg-white text-[#111111] shadow-[0_1px_2px_rgba(17,17,17,0.08)]"
-                : "text-[#52525b] hover:text-[#111111]"
+                ? 'bg-white text-[#111111] shadow-[0_1px_2px_rgba(17,17,17,0.08)]'
+                : 'text-[#52525b] hover:text-[#111111]'
             }`}
           >
             Snapshot JSON
@@ -101,11 +94,11 @@ export function Playground({
           <button
             type="button"
             aria-pressed={isRawTx}
-            onClick={() => onModeChange("raw-tx")}
+            onClick={() => onModeChange('raw-tx')}
             className={`${toggleClass} ${
               isRawTx
-                ? "bg-white text-[#111111] shadow-[0_1px_2px_rgba(17,17,17,0.08)]"
-                : "text-[#52525b] hover:text-[#111111]"
+                ? 'bg-white text-[#111111] shadow-[0_1px_2px_rgba(17,17,17,0.08)]'
+                : 'text-[#52525b] hover:text-[#111111]'
             }`}
           >
             Raw Base64 Tx
@@ -118,49 +111,31 @@ export function Playground({
           <div className="rounded-lg border border-[#e4e4e7] bg-[#fafafa] px-3.5 py-3 text-xs leading-5 text-[#52525b]">
             <p className="font-semibold text-[#111111]">Raw wire bytes only</p>
             <p className="mt-1">
-              The Rust engine decodes legacy and versioned v0 transaction wire
-              bytes into a deterministic snapshot and evaluates it with the
-              same risk rules. Without RPC enrichment, raw wire bytes do{" "}
-              <span className="font-semibold text-[#111111]">not</span> include
-              live SOL balances, CPI calls, or closed-account rent, so balance-
-              and CPI-based findings (for example{" "}
-              <code className="font-mono text-[#27272a]">FULL_SOL_DRAIN</code>{" "}
-              or{" "}
-              <code className="font-mono text-[#27272a]">
-                UNKNOWN_PROGRAM_CPI
-              </code>
-              ) cannot be inferred from a raw transaction alone. Offline v0
-              transactions that reference Address Lookup Table accounts return{" "}
-              <code className="font-mono text-[#27272a]">
-                unresolved_lookup_account
-              </code>
-              .
+              The Rust engine decodes legacy and versioned v0 transaction wire bytes into a
+              deterministic snapshot and evaluates it with the same risk rules. Without RPC
+              enrichment, raw wire bytes do{' '}
+              <span className="font-semibold text-[#111111]">not</span> include live SOL balances,
+              CPI calls, or closed-account rent, so balance- and CPI-based findings (for example{' '}
+              <code className="font-mono text-[#27272a]">FULL_SOL_DRAIN</code> or{' '}
+              <code className="font-mono text-[#27272a]">UNKNOWN_PROGRAM_CPI</code>) cannot be
+              inferred from a raw transaction alone. Offline v0 transactions that reference Address
+              Lookup Table accounts return{' '}
+              <code className="font-mono text-[#27272a]">unresolved_lookup_account</code>.
             </p>
             {simulateRpc ? (
               <p className="mt-1.5">
-                With{" "}
-                <code className="font-mono text-[#27272a]">simulate_rpc</code>{" "}
-                enabled, the engine also fetches pre/post SOL lamport balances
-                via{" "}
-                <code className="font-mono text-[#27272a]">getBalance</code>{" "}
-                and{" "}
-                <code className="font-mono text-[#27272a]">
-                  simulateTransaction
-                </code>{" "}
-                on its configured SOLANA_RPC_URL so balance-diff rules can fire
-                on real transactions. For v0 transactions, declared Address
-                Lookup Tables are resolved via{" "}
-                <code className="font-mono text-[#27272a]">
-                  getMultipleAccounts
-                </code>{" "}
-                first.
+                With <code className="font-mono text-[#27272a]">simulate_rpc</code> enabled, the
+                engine also fetches pre/post SOL lamport balances via{' '}
+                <code className="font-mono text-[#27272a]">getBalance</code> and{' '}
+                <code className="font-mono text-[#27272a]">simulateTransaction</code> on its
+                configured SOLANA_RPC_URL so balance-diff rules can fire on real transactions. For
+                v0 transactions, declared Address Lookup Tables are resolved via{' '}
+                <code className="font-mono text-[#27272a]">getMultipleAccounts</code> first.
               </p>
             ) : (
               <p className="mt-1.5">
-                Enable{" "}
-                <code className="font-mono text-[#27272a]">simulate_rpc</code>{" "}
-                below to enrich with live RPC simulation (requires
-                SOLANA_RPC_URL on the engine).
+                Enable <code className="font-mono text-[#27272a]">simulate_rpc</code> below to
+                enrich with live RPC simulation (requires SOLANA_RPC_URL on the engine).
               </p>
             )}
           </div>
@@ -174,8 +149,8 @@ export function Playground({
                 Transaction base64
               </label>
               <span className="font-mono text-[11px] tabular-nums text-[#71717a]">
-                {decodeValidation.bytes.toLocaleString()} /{" "}
-                {MAX_REQUEST_BYTES.toLocaleString()} bytes
+                {decodeValidation.bytes.toLocaleString()} / {MAX_REQUEST_BYTES.toLocaleString()}{' '}
+                bytes
               </span>
             </div>
             <textarea
@@ -183,7 +158,7 @@ export function Playground({
               value={txBase64}
               onChange={(event) => onTxBase64Change(event.target.value)}
               onKeyDown={(event) => {
-                if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
                   event.preventDefault();
                   event.currentTarget.form?.requestSubmit();
                 }
@@ -205,7 +180,7 @@ export function Playground({
               htmlFor="decode-allowlist"
               className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#52525b]"
             >
-              Allowlist{" "}
+              Allowlist{' '}
               <span className="font-normal normal-case tracking-normal text-[#71717a]">
                 (optional, comma-separated addresses)
               </span>
@@ -222,8 +197,8 @@ export function Playground({
               className="h-9 w-full rounded-md border border-[#e4e4e7] bg-white px-2.5 font-mono text-xs text-[#111111] placeholder:text-[#a1a1aa] transition-colors duration-150 focus:border-[#111111] focus:outline-none focus:ring-2 focus:ring-[#111111]/10"
             />
             <p className="text-[11px] leading-5 text-[#71717a]">
-              Used for authority targets, delegate spenders, and allowlisted
-              programs. Leave empty to evaluate with no allowlist.
+              Used for authority targets, delegate spenders, and allowlisted programs. Leave empty
+              to evaluate with no allowlist.
             </p>
           </div>
 
@@ -246,7 +221,7 @@ export function Playground({
             <p className="mt-1.5 text-xs leading-5 text-[#52525b]">
               {simulateRpc
                 ? "Requests getBalance + simulateTransaction on the engine's configured SOLANA_RPC_URL to compute pre/post SOL balance diffs. Requires SOLANA_RPC_URL on the engine; otherwise the gateway returns 503 rpc_not_configured."
-                : "Offline wire decoding only — no live SOL balances or CPI signals are fetched."}
+                : 'Offline wire decoding only — no live SOL balances or CPI signals are fetched.'}
             </p>
           </div>
         </div>
@@ -268,8 +243,8 @@ export function Playground({
                     title={preset.summary}
                     className={`max-w-full rounded-full border px-3 py-1 text-left text-[11px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111111]/20 ${
                       active
-                        ? "border-[#111111] bg-[#111111] text-white"
-                        : "border-[#e4e4e7] bg-white text-[#3f3f46] hover:border-[#d4d4d8] hover:bg-[#fafafa] hover:text-[#111111]"
+                        ? 'border-[#111111] bg-[#111111] text-white'
+                        : 'border-[#e4e4e7] bg-white text-[#3f3f46] hover:border-[#d4d4d8] hover:bg-[#fafafa] hover:text-[#111111]'
                     }`}
                   >
                     {preset.label}
@@ -280,7 +255,7 @@ export function Playground({
             <p className="text-[11px] leading-5 text-[#71717a]">
               {activePreset
                 ? activePreset.summary
-                : "Templates only — edit the JSON freely before submitting."}
+                : 'Templates only — edit the JSON freely before submitting.'}
             </p>
           </div>
 
@@ -294,8 +269,7 @@ export function Playground({
               </label>
               <div className="flex items-center gap-2.5 text-[11px] text-[#71717a]">
                 <span className="font-mono tabular-nums">
-                  {validation.bytes.toLocaleString()} /{" "}
-                  {MAX_REQUEST_BYTES.toLocaleString()} bytes
+                  {validation.bytes.toLocaleString()} / {MAX_REQUEST_BYTES.toLocaleString()} bytes
                 </span>
                 <button
                   type="button"
@@ -312,7 +286,7 @@ export function Playground({
               value={requestText}
               onChange={(event) => onRequestTextChange(event.target.value)}
               onKeyDown={(event) => {
-                if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
                   event.preventDefault();
                   event.currentTarget.form?.requestSubmit();
                 }
@@ -345,8 +319,8 @@ export function Playground({
             </span>
             <span>
               {isRawTx
-                ? "Ready to send to POST /v1/decode-evaluate"
-                : "Valid JSON object · ready to send"}
+                ? 'Ready to send to POST /v1/decode-evaluate'
+                : 'Valid JSON object · ready to send'}
             </span>
           </p>
         )}
@@ -354,12 +328,11 @@ export function Playground({
 
       <div className="flex flex-col gap-3 border-t border-[#f4f4f5] pt-3.5 sm:flex-row sm:items-center sm:justify-between">
         <p className="text-[11px] leading-5 text-[#71717a]">
-          Sends{" "}
+          Sends{' '}
           <code className="font-mono text-[#52525b]">
-            {isRawTx ? "POST /v1/decode-evaluate" : "POST /v1/simulate"}
-          </code>{" "}
-          through{" "}
-          <code className="font-mono text-[#52525b]">@solguard/sdk</code>.
+            {isRawTx ? 'POST /v1/decode-evaluate' : 'POST /v1/simulate'}
+          </code>{' '}
+          through <code className="font-mono text-[#52525b]">@solguard/sdk</code>.
         </p>
         <button
           type="submit"
@@ -369,11 +342,11 @@ export function Playground({
           {loading ? (
             <>
               <Spinner className="h-4 w-4" />
-              {isRawTx ? "Decoding…" : "Simulating…"}
+              {isRawTx ? 'Decoding…' : 'Simulating…'}
             </>
           ) : (
             <>
-              {isRawTx ? "Decode & evaluate" : "Run simulation"}
+              {isRawTx ? 'Decode & evaluate' : 'Run simulation'}
               <span aria-hidden="true">→</span>
             </>
           )}

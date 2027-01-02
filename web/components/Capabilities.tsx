@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ReactNode } from 'react';
 
 interface Capability {
   title: string;
@@ -7,17 +7,17 @@ interface Capability {
 }
 
 const iconProps = {
-  viewBox: "0 0 24 24",
-  fill: "none",
-  className: "h-5 w-5",
-  "aria-hidden": true as const,
+  viewBox: '0 0 24 24',
+  fill: 'none',
+  className: 'h-5 w-5',
+  'aria-hidden': true as const,
 };
 
 const CAPABILITIES: Capability[] = [
   {
-    title: "v0 & LUT Resolution",
+    title: 'v0 & LUT Resolution',
     description:
-      "Decode legacy and v0 wire transactions, resolve Address Lookup Tables via RPC, and reject deactivated accounts before scoring.",
+      'Decode legacy and v0 wire transactions, resolve Address Lookup Tables via RPC, and reject deactivated accounts before scoring.',
     icon: (
       <svg {...iconProps}>
         <path
@@ -31,9 +31,9 @@ const CAPABILITIES: Capability[] = [
     ),
   },
   {
-    title: "RPC Balance Diffs (SOL & SPL)",
+    title: 'RPC Balance Diffs (SOL & SPL)',
     description:
-      "Enrich raw transactions with pre/post SOL lamports and SPL token balance changes using getBalance and simulateTransaction.",
+      'Enrich raw transactions with pre/post SOL lamports and SPL token balance changes using getBalance and simulateTransaction.',
     icon: (
       <svg {...iconProps}>
         <path
@@ -42,42 +42,19 @@ const CAPABILITIES: Capability[] = [
           strokeWidth="1.7"
           strokeLinecap="round"
         />
-        <path
-          d="M3.5 19.5h17"
-          stroke="currentColor"
-          strokeWidth="1.7"
-          strokeLinecap="round"
-        />
+        <path d="M3.5 19.5h17" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
       </svg>
     ),
   },
   {
-    title: "CPI Call-Graph Extraction",
+    title: 'CPI Call-Graph Extraction',
     description:
-      "Surface nested cross-program invocations so unknown program calls and hidden delegate spenders cannot hide in the stack.",
+      'Surface nested cross-program invocations so unknown program calls and hidden delegate spenders cannot hide in the stack.',
     icon: (
       <svg {...iconProps}>
-        <circle
-          cx="6"
-          cy="6"
-          r="2.2"
-          stroke="currentColor"
-          strokeWidth="1.7"
-        />
-        <circle
-          cx="18"
-          cy="12"
-          r="2.2"
-          stroke="currentColor"
-          strokeWidth="1.7"
-        />
-        <circle
-          cx="6"
-          cy="18"
-          r="2.2"
-          stroke="currentColor"
-          strokeWidth="1.7"
-        />
+        <circle cx="6" cy="6" r="2.2" stroke="currentColor" strokeWidth="1.7" />
+        <circle cx="18" cy="12" r="2.2" stroke="currentColor" strokeWidth="1.7" />
+        <circle cx="6" cy="18" r="2.2" stroke="currentColor" strokeWidth="1.7" />
         <path
           d="M8.1 6.8l7.8 4.3M8.1 17.2l7.8-4.3M6 8.2v7.6"
           stroke="currentColor"
@@ -88,9 +65,9 @@ const CAPABILITIES: Capability[] = [
     ),
   },
   {
-    title: "8 Deterministic Risk Rules",
+    title: '8 Deterministic Risk Rules',
     description:
-      "Score snapshots from 0–100 with repeatable Safe, Caution, and CriticalBlock verdicts. No LLM guesswork, no nondeterminism.",
+      'Score snapshots from 0–100 with repeatable Safe, Caution, and CriticalBlock verdicts. No LLM guesswork, no nondeterminism.',
     icon: (
       <svg {...iconProps}>
         <path
@@ -110,9 +87,9 @@ const CAPABILITIES: Capability[] = [
     ),
   },
   {
-    title: "TypeScript SDK & Go Gateway",
+    title: 'TypeScript SDK & Go Gateway',
     description:
-      "Drop the typed @solguard/sdk into any client, backed by a low-latency Go gateway with tier-aware rate limits and request tracing.",
+      'Drop the typed @solguard/sdk into any client, backed by a low-latency Go gateway with tier-aware rate limits and request tracing.',
     icon: (
       <svg {...iconProps}>
         <path
@@ -126,19 +103,12 @@ const CAPABILITIES: Capability[] = [
     ),
   },
   {
-    title: "Prometheus & Postgres Ready",
+    title: 'Prometheus & Postgres Ready',
     description:
-      "Export low-cardinality Prometheus metrics, persist billing entitlements in PostgreSQL, and ship with advisory-locked migrations.",
+      'Export low-cardinality Prometheus metrics, persist billing entitlements in PostgreSQL, and ship with advisory-locked migrations.',
     icon: (
       <svg {...iconProps}>
-        <ellipse
-          cx="12"
-          cy="6"
-          rx="6.5"
-          ry="2.8"
-          stroke="currentColor"
-          strokeWidth="1.7"
-        />
+        <ellipse cx="12" cy="6" rx="6.5" ry="2.8" stroke="currentColor" strokeWidth="1.7" />
         <path
           d="M5.5 6v6c0 1.55 2.9 2.8 6.5 2.8s6.5-1.25 6.5-2.8V6M5.5 12v6c0 1.55 2.9 2.8 6.5 2.8s6.5-1.25 6.5-2.8v-6"
           stroke="currentColor"
@@ -169,9 +139,8 @@ export function Capabilities() {
             Everything you need before a signature leaves the wallet.
           </h2>
           <p className="mt-3 text-sm leading-6 text-[#52525b] sm:text-base">
-            A production-minded inspection layer for Solana transactions — from
-            wire bytes and lookup tables to RPC enrichment and deterministic
-            verdicts.
+            A production-minded inspection layer for Solana transactions — from wire bytes and
+            lookup tables to RPC enrichment and deterministic verdicts.
           </p>
         </div>
 
@@ -186,15 +155,13 @@ export function Capabilities() {
                   {capability.icon}
                 </span>
                 <span className="font-mono text-[10px] tabular-nums text-[#52525b]/50">
-                  {String(index + 1).padStart(2, "0")}
+                  {String(index + 1).padStart(2, '0')}
                 </span>
               </div>
               <h3 className="mt-4 text-base font-semibold tracking-[-0.02em] text-[#111111]">
                 {capability.title}
               </h3>
-              <p className="mt-2 text-[13px] leading-6 text-[#52525b]">
-                {capability.description}
-              </p>
+              <p className="mt-2 text-[13px] leading-6 text-[#52525b]">{capability.description}</p>
             </article>
           ))}
         </div>

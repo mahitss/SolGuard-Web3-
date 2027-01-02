@@ -1,17 +1,17 @@
-import type { EvaluateRequest } from "@solguard/sdk";
+import type { EvaluateRequest } from '@solguard/sdk';
 
 export interface SamplePreset {
-  id: "benign-transfer" | "full-sol-drain" | "authority-and-approve";
+  id: 'benign-transfer' | 'full-sol-drain' | 'authority-and-approve';
   label: string;
   summary: string;
   payload: string;
 }
 
-const SIGNER = "SignerPubkey111111111111111111111111111111";
-const ATTACKER = "AttackerPubkey1111111111111111111111111111";
-const SYSTEM_PROGRAM = "11111111111111111111111111111111";
-const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
-const RECIPIENT = "Receiver1111111111111111111111111111111111111";
+const SIGNER = 'SignerPubkey111111111111111111111111111111';
+const ATTACKER = 'AttackerPubkey1111111111111111111111111111';
+const SYSTEM_PROGRAM = '11111111111111111111111111111111';
+const TOKEN_PROGRAM = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
+const RECIPIENT = 'Receiver1111111111111111111111111111111111111';
 
 const benignTransfer: EvaluateRequest = {
   snapshot: {
@@ -22,7 +22,7 @@ const benignTransfer: EvaluateRequest = {
     instructions: [
       {
         program_id: SYSTEM_PROGRAM,
-        instruction_name: "Transfer",
+        instruction_name: 'Transfer',
         destination: RECIPIENT,
       },
     ],
@@ -57,13 +57,13 @@ const authorityAndApprove: EvaluateRequest = {
     instructions: [
       {
         program_id: TOKEN_PROGRAM,
-        instruction_name: "SetAuthority",
-        authority_type: "MintTokens",
+        instruction_name: 'SetAuthority',
+        authority_type: 'MintTokens',
         authority_target: ATTACKER,
       },
       {
         program_id: TOKEN_PROGRAM,
-        instruction_name: "ApproveChecked",
+        instruction_name: 'ApproveChecked',
         delegate_amount: 10_000_000_000_000_000_000,
         spender: ATTACKER,
       },
@@ -80,22 +80,22 @@ function renderPayload(request: EvaluateRequest): string {
 
 export const SAMPLE_PRESETS: readonly SamplePreset[] = [
   {
-    id: "benign-transfer",
-    label: "Benign Transfer",
-    summary: "Routine SOL transfer with no authority changes or delegates.",
+    id: 'benign-transfer',
+    label: 'Benign Transfer',
+    summary: 'Routine SOL transfer with no authority changes or delegates.',
     payload: renderPayload(benignTransfer),
   },
   {
-    id: "full-sol-drain",
-    label: "Full SOL Drain",
+    id: 'full-sol-drain',
+    label: 'Full SOL Drain',
     summary: "95% of the signer's SOL leaves without an incoming asset swap.",
     payload: renderPayload(fullSolDrain),
   },
   {
-    id: "authority-and-approve",
-    label: "Unauthorized SetAuthority + Unlimited Approve",
+    id: 'authority-and-approve',
+    label: 'Unauthorized SetAuthority + Unlimited Approve',
     summary:
-      "Mint authority moves to an unknown address and an unlimited token delegation is granted.",
+      'Mint authority moves to an unknown address and an unlimited token delegation is granted.',
     payload: renderPayload(authorityAndApprove),
   },
 ];

@@ -1,4 +1,4 @@
-import { defineConfig, devices } from "@playwright/test";
+import { defineConfig, devices } from '@playwright/test';
 
 const PORT = 3100;
 const BASE_URL = `http://127.0.0.1:${PORT}`;
@@ -14,28 +14,28 @@ const BASE_URL = `http://127.0.0.1:${PORT}`;
  * Run `pnpm build` first, then `pnpm test:e2e` (or `pnpm exec playwright test`).
  */
 export default defineConfig({
-  testDir: "./e2e",
+  testDir: './e2e',
   fullyParallel: true,
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 2 : 0,
   workers: process.env.CI ? 1 : undefined,
-  reporter: "list",
+  reporter: 'list',
   use: {
     baseURL: BASE_URL,
-    trace: "on-first-retry",
+    trace: 'on-first-retry',
   },
   projects: [
     {
-      name: "desktop",
+      name: 'desktop',
       use: {
-        ...devices["Desktop Chrome"],
+        ...devices['Desktop Chrome'],
         viewport: { width: 1280, height: 800 },
       },
     },
     {
-      name: "mobile",
+      name: 'mobile',
       use: {
-        ...devices["Pixel 5"],
+        ...devices['Pixel 5'],
         viewport: { width: 390, height: 844 },
       },
     },

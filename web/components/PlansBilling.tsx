@@ -1,25 +1,21 @@
-"use client";
+'use client';
 
-import { useState, type FormEvent } from "react";
-import type { BillingStatus } from "@solguard/sdk";
-import {
-  getGatewayClient,
-  toConsoleApiError,
-  type ConsoleApiError,
-} from "../lib/gateway";
+import { useState, type FormEvent } from 'react';
+import type { BillingStatus } from '@solguard/sdk';
+import { getGatewayClient, toConsoleApiError, type ConsoleApiError } from '../lib/gateway';
 
 const PRO_FEATURES = [
-  "Higher gateway rate limits",
-  "Priority RPC enrichment",
-  "API key SLA",
-  "Dodo Payments test-mode checkout",
+  'Higher gateway rate limits',
+  'Priority RPC enrichment',
+  'API key SLA',
+  'Dodo Payments test-mode checkout',
 ];
 
 const FREE_FEATURES = [
-  "Offline transaction decoding and 8-rule risk engine",
-  "Configurable local gateway rate limits",
-  "Optional SOLANA_RPC_URL simulation on the engine",
-  "No payment method required",
+  'Offline transaction decoding and 8-rule risk engine',
+  'Configurable local gateway rate limits',
+  'Optional SOLANA_RPC_URL simulation on the engine',
+  'No payment method required',
 ];
 
 function resolveCheckoutUrl(raw: string | undefined): string | null {
@@ -29,7 +25,7 @@ function resolveCheckoutUrl(raw: string | undefined): string | null {
   }
   try {
     const parsed = new URL(trimmed);
-    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
       return null;
     }
     return parsed.toString();
@@ -43,8 +39,8 @@ function CheckMark({ muted = false }: { muted?: boolean }) {
     <span
       className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
         muted
-          ? "border-[#e4e4e7] bg-[#fafafa] text-[#52525b]"
-          : "border-[#111111] bg-[#111111] text-white"
+          ? 'border-[#e4e4e7] bg-[#fafafa] text-[#52525b]'
+          : 'border-[#111111] bg-[#111111] text-white'
       }`}
       aria-hidden="true"
     >
@@ -65,16 +61,12 @@ interface PlansBillingProps {
   apiKey?: string;
 }
 
-export function PlansBilling({ apiKey = "" }: PlansBillingProps) {
-  const checkoutUrl = resolveCheckoutUrl(
-    process.env.NEXT_PUBLIC_DODO_CHECKOUT_URL,
-  );
-  const guidanceId = "dodo-checkout-guidance";
-  const [accountId, setAccountId] = useState("");
+export function PlansBilling({ apiKey = '' }: PlansBillingProps) {
+  const checkoutUrl = resolveCheckoutUrl(process.env.NEXT_PUBLIC_DODO_CHECKOUT_URL);
+  const guidanceId = 'dodo-checkout-guidance';
+  const [accountId, setAccountId] = useState('');
   const [lookupLoading, setLookupLoading] = useState(false);
-  const [billingStatus, setBillingStatus] = useState<BillingStatus | null>(
-    null,
-  );
+  const [billingStatus, setBillingStatus] = useState<BillingStatus | null>(null);
   const [lookupError, setLookupError] = useState<ConsoleApiError | null>(null);
 
   async function handleCheckStatus(event: FormEvent<HTMLFormElement>) {
@@ -89,8 +81,8 @@ export function PlansBilling({ apiKey = "" }: PlansBillingProps) {
     if (trimmedAccountId.length === 0) {
       setLookupError({
         status: 400,
-        code: "invalid_account_id",
-        message: "Enter an account ID to check plan status.",
+        code: 'invalid_account_id',
+        message: 'Enter an account ID to check plan status.',
       });
       return;
     }
@@ -100,9 +92,9 @@ export function PlansBilling({ apiKey = "" }: PlansBillingProps) {
       setLookupError(
         configError ?? {
           status: 0,
-          code: "invalid_base_url",
-          message: "Gateway client could not be configured.",
-        },
+          code: 'invalid_base_url',
+          message: 'Gateway client could not be configured.',
+        }
       );
       return;
     }
@@ -149,9 +141,7 @@ export function PlansBilling({ apiKey = "" }: PlansBillingProps) {
         <div className="mt-10 grid min-w-0 gap-5 md:grid-cols-2">
           <article className="flex min-w-0 flex-col rounded-2xl border border-[#e4e4e7] bg-white p-5 shadow-[0_1px_2px_rgba(17,17,17,0.03)] sm:p-7">
             <div className="flex items-baseline justify-between gap-2">
-              <h3 className="text-lg font-semibold tracking-[-0.03em] text-[#111111]">
-                Free
-              </h3>
+              <h3 className="text-lg font-semibold tracking-[-0.03em] text-[#111111]">Free</h3>
               <span className="font-mono text-2xl font-semibold tabular-nums tracking-[-0.04em] text-[#111111]">
                 $0
               </span>
@@ -172,9 +162,7 @@ export function PlansBilling({ apiKey = "" }: PlansBillingProps) {
           <article className="relative flex min-w-0 flex-col rounded-2xl border border-[#111111] bg-white p-5 shadow-[0_12px_40px_rgba(17,17,17,0.07)] sm:p-7">
             <div className="flex items-baseline justify-between gap-2">
               <div className="flex items-center gap-2">
-                <h3 className="text-lg font-semibold tracking-[-0.03em] text-[#111111]">
-                  Pro
-                </h3>
+                <h3 className="text-lg font-semibold tracking-[-0.03em] text-[#111111]">Pro</h3>
                 <span className="rounded-full bg-[#111111] px-2 py-0.5 text-[10px] font-semibold text-white">
                   Test Mode
                 </span>
@@ -214,13 +202,10 @@ export function PlansBilling({ apiKey = "" }: PlansBillingProps) {
                   Upgrade to Pro (Test Mode)
                 </button>
               )}
-              <p
-                id={guidanceId}
-                className="break-words text-[11px] leading-5 text-[#71717a]"
-              >
+              <p id={guidanceId} className="break-words text-[11px] leading-5 text-[#71717a]">
                 {checkoutUrl
-                  ? "Opens the configured public Dodo Payments test-mode checkout link. No real charges are made while the integration is in preview."
-                  : "Test-mode checkout is not configured. Set NEXT_PUBLIC_DODO_CHECKOUT_URL in web/ to enable the upgrade link."}
+                  ? 'Opens the configured public Dodo Payments test-mode checkout link. No real charges are made while the integration is in preview.'
+                  : 'Test-mode checkout is not configured. Set NEXT_PUBLIC_DODO_CHECKOUT_URL in web/ to enable the upgrade link.'}
               </p>
             </div>
           </article>
@@ -239,9 +224,8 @@ export function PlansBilling({ apiKey = "" }: PlansBillingProps) {
                 Check Plan Status
               </h3>
               <p className="mt-1 max-w-md text-xs leading-5 text-[#52525b]">
-                Look up an account_id&apos;s live plan through the gateway. Uses
-                the in-memory API key if entered; keys and account IDs are never
-                persisted.
+                Look up an account_id&apos;s live plan through the gateway. Uses the in-memory API
+                key if entered; keys and account IDs are never persisted.
               </p>
             </div>
 
@@ -276,7 +260,7 @@ export function PlansBilling({ apiKey = "" }: PlansBillingProps) {
                 disabled={lookupLoading}
                 className="inline-flex h-9 shrink-0 items-center justify-center rounded-lg bg-[#111111] px-3.5 text-xs font-semibold text-white transition-colors duration-150 hover:bg-[#27272a] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111111]/30 focus-visible:ring-offset-2 focus-visible:ring-offset-white disabled:cursor-not-allowed disabled:bg-[#e4e4e7] disabled:text-[#71717a]"
               >
-                {lookupLoading ? "Checking..." : "Check Plan Status"}
+                {lookupLoading ? 'Checking...' : 'Check Plan Status'}
               </button>
             </form>
           </div>
@@ -293,17 +277,17 @@ export function PlansBilling({ apiKey = "" }: PlansBillingProps) {
                   data-testid="billing-plan-badge"
                   className="rounded-full border border-[#111111] bg-[#111111] px-2 py-0.5 text-[10.5px] font-semibold text-white"
                 >
-                  {billingStatus.plan === "pro" ? "Pro" : "Free"}
+                  {billingStatus.plan === 'pro' ? 'Pro' : 'Free'}
                 </span>
                 <span
                   data-testid="billing-status-badge"
                   className={`rounded-full border px-2 py-0.5 text-[10.5px] font-medium ${
-                    billingStatus.status === "active"
-                      ? "border-[#111111] bg-[#111111] text-white"
-                      : "border-[#d4d4d8] bg-white text-[#52525b]"
+                    billingStatus.status === 'active'
+                      ? 'border-[#111111] bg-[#111111] text-white'
+                      : 'border-[#d4d4d8] bg-white text-[#52525b]'
                   }`}
                 >
-                  {billingStatus.status === "active" ? "active" : "cancelled"}
+                  {billingStatus.status === 'active' ? 'active' : 'cancelled'}
                 </span>
               </div>
             ) : null}
@@ -314,7 +298,7 @@ export function PlansBilling({ apiKey = "" }: PlansBillingProps) {
                 className="min-w-0 break-words rounded-lg border border-[#e4e4e7] bg-white px-3 py-2 text-xs font-medium leading-5 text-[#111111]"
               >
                 {lookupError.status === 401
-                  ? "Unauthorized (401). Enter a valid API key in the simulator toolbar if API_KEYS_SHA256 is configured, then check plan status again."
+                  ? 'Unauthorized (401). Enter a valid API key in the simulator toolbar if API_KEYS_SHA256 is configured, then check plan status again.'
                   : lookupError.message}
               </p>
             ) : null}

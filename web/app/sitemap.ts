@@ -1,29 +1,29 @@
-import type { MetadataRoute } from "next";
+import type { MetadataRoute } from 'next';
 
 export default function sitemap(): MetadataRoute.Sitemap {
   return [
     {
-      url: "https://solguard-web.vercel.app",
+      url: 'https://solguard-web.vercel.app',
       lastModified: new Date(),
-      changeFrequency: "monthly",
+      changeFrequency: 'monthly',
       priority: 1,
     },
     {
-      url: "https://solguard-web.vercel.app/terms",
+      url: 'https://solguard-web.vercel.app/terms',
       lastModified: new Date(),
-      changeFrequency: "yearly",
+      changeFrequency: 'yearly',
       priority: 0.5,
     },
     {
-      url: "https://solguard-web.vercel.app/privacy",
+      url: 'https://solguard-web.vercel.app/privacy',
       lastModified: new Date(),
-      changeFrequency: "yearly",
+      changeFrequency: 'yearly',
       priority: 0.5,
     },
     {
-      url: "https://solguard-web.vercel.app/refunds",
+      url: 'https://solguard-web.vercel.app/refunds',
       lastModified: new Date(),
-      changeFrequency: "yearly",
+      changeFrequency: 'yearly',
       priority: 0.5,
     },
   ];

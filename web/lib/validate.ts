@@ -1,8 +1,5 @@
-import type {
-  DecodeEvaluateRequest,
-  EvaluateRequest,
-} from "@solguard/sdk";
-import { MAX_REQUEST_BYTES } from "./samples";
+import type { DecodeEvaluateRequest, EvaluateRequest } from '@solguard/sdk';
+import { MAX_REQUEST_BYTES } from './samples';
 
 export interface RequestValidation {
   value: EvaluateRequest | null;
@@ -27,7 +24,7 @@ export function validateRequestJson(text: string): RequestValidation {
   const bytes = encoder.encode(text).length;
 
   if (text.trim().length === 0) {
-    return { value: null, error: "Request body is empty.", bytes };
+    return { value: null, error: 'Request body is empty.', bytes };
   }
 
   if (bytes > MAX_REQUEST_BYTES) {
@@ -42,14 +39,14 @@ export function validateRequestJson(text: string): RequestValidation {
   try {
     parsed = JSON.parse(text);
   } catch (error) {
-    const detail = error instanceof Error ? error.message : "invalid JSON";
+    const detail = error instanceof Error ? error.message : 'invalid JSON';
     return { value: null, error: `Invalid JSON: ${detail}`, bytes };
   }
 
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
     return {
       value: null,
-      error: "Request must be a JSON object matching EvaluateRequest.",
+      error: 'Request must be a JSON object matching EvaluateRequest.',
       bytes,
     };
   }
@@ -59,7 +56,7 @@ export function validateRequestJson(text: string): RequestValidation {
 
 export function parseAllowlistInput(text: string): string[] {
   return text
-    .split(",")
+    .split(',')
     .map((entry) => entry.trim())
     .filter((entry) => entry.length > 0);
 }
@@ -73,18 +70,18 @@ export function parseAllowlistInput(text: string): string[] {
 export function validateDecodeRequest(
   txBase64: string,
   allowlistText: string,
-  simulateRpc: boolean,
+  simulateRpc: boolean
 ): DecodeRequestValidation {
   const request: DecodeEvaluateRequest = {
     // Base64 has no meaningful whitespace; strip line wraps from pasted input.
-    tx_base64: txBase64.replace(/\s+/g, ""),
+    tx_base64: txBase64.replace(/\s+/g, ''),
     allowlist: parseAllowlistInput(allowlistText),
     ...(simulateRpc ? { simulate_rpc: true } : {}),
   };
   const bytes = encoder.encode(JSON.stringify(request)).length;
 
   if (request.tx_base64.length === 0) {
-    return { value: null, error: "Transaction base64 is empty.", bytes };
+    return { value: null, error: 'Transaction base64 is empty.', bytes };
   }
 
   if (bytes > MAX_REQUEST_BYTES) {

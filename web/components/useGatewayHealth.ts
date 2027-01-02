@@ -1,9 +1,9 @@
-"use client";
+'use client';
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { getGatewayClient, toConsoleApiError } from "../lib/gateway";
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { getGatewayClient, toConsoleApiError } from '../lib/gateway';
 
-export type BadgeState = "checking" | "ok" | "unavailable" | "offline";
+export type BadgeState = 'checking' | 'ok' | 'unavailable' | 'offline';
 
 export interface HealthSnapshot {
   gateway: BadgeState;
@@ -14,10 +14,10 @@ export interface HealthSnapshot {
 }
 
 const INITIAL_HEALTH: HealthSnapshot = {
-  gateway: "checking",
-  engine: "checking",
-  endpoint: "Checking gateway endpoint…",
-  detail: "Probing GET /health on the configured gateway.",
+  gateway: 'checking',
+  engine: 'checking',
+  endpoint: 'Checking gateway endpoint…',
+  detail: 'Probing GET /health on the configured gateway.',
   checkedAt: null,
 };
 
@@ -34,12 +34,12 @@ export function useGatewayHealth() {
     if (!client) {
       if (requestId === requestIdRef.current) {
         setHealth({
-          gateway: "offline",
-          engine: "offline",
-          endpoint: "Invalid gateway configuration",
+          gateway: 'offline',
+          engine: 'offline',
+          endpoint: 'Invalid gateway configuration',
           detail: configError
             ? `${configError.code}: ${configError.message}`
-            : "Gateway client configuration is invalid.",
+            : 'Gateway client configuration is invalid.',
           checkedAt: new Date().toLocaleTimeString(),
         });
         setChecking(false);
@@ -55,23 +55,18 @@ export function useGatewayHealth() {
       if (requestId !== requestIdRef.current) {
         return;
       }
-      const gateway: BadgeState =
-        result.status === "ok" ? "ok" : "unavailable";
+      const gateway: BadgeState = result.status === 'ok' ? 'ok' : 'unavailable';
       const engine: BadgeState =
-        result.engine === "ok"
-          ? "ok"
-          : result.engine === "unavailable"
-            ? "unavailable"
-            : "offline";
+        result.engine === 'ok' ? 'ok' : result.engine === 'unavailable' ? 'unavailable' : 'offline';
       setHealth({
         gateway,
         engine,
         endpoint,
         detail:
-          gateway === "ok"
-            ? engine === "ok"
-              ? "Gateway and engine are healthy."
-              : "Gateway is reachable, but the engine health probe is not ok."
+          gateway === 'ok'
+            ? engine === 'ok'
+              ? 'Gateway and engine are healthy.'
+              : 'Gateway is reachable, but the engine health probe is not ok.'
             : `Gateway reported status "${result.status}".`,
         checkedAt: new Date().toLocaleTimeString(),
       });
@@ -81,8 +76,8 @@ export function useGatewayHealth() {
       }
       const apiError = toConsoleApiError(error);
       setHealth({
-        gateway: apiError.status === 0 ? "offline" : "unavailable",
-        engine: "offline",
+        gateway: apiError.status === 0 ? 'offline' : 'unavailable',
+        engine: 'offline',
         endpoint,
         detail:
           apiError.status === 0
