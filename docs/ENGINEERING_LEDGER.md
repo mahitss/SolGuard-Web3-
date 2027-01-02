@@ -43,7 +43,8 @@ This ledger records milestone decisions, status, and verification evidence under
 | SG-M019.3 | SEO hardening: metadataBase, canonical URLs, meta-tag + favicon E2E assertions | Complete (merged and pushed to `origin/main` at `686785e`) |
 | SG-M019.4 | CSP headers, robots.txt, sitemap.xml, contact email replacement | Complete (merged and pushed to `origin/main` at `a7cd686`) |
 | SG-M019.5 | Accessibility landmarks + security headers (HSTS, Permissions-Policy) | Complete (merged and pushed to `origin/main` at `03b4639`) |
-| SG-M019.6 | Error/loading/not-found UI, PWA manifest, breadcrumbs, contact API, external link E2E, print styles | Complete (local branch `feat/sg-m019-6-hardening`; not merged or pushed per gate) |
+| SG-M019.6 | Error/loading/not-found UI, PWA manifest, breadcrumbs, contact API, external link E2E, print styles | Complete (merged and pushed to `origin/main` at `c8404ee`) |
+| SG-M019.7 | PNG favicon fallback, contact API hardening, color contrast E2E tests | Complete (local branch `feat/sg-m019-7-final-fixes`; not merged or pushed per gate) |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 
@@ -2145,7 +2146,62 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 - COEP `require-corp` may block cross-origin resources that don't send `Cross-Origin-Resource-Policy` headers; monitor for breakage on embedded resources.
 - Contact API logs submissions to stdout but does not send email; wire up an email provider (Resend, SendGrid, etc.) in production.
 - No live Dodo dashboard webhook delivery was exercised; Dodo compliance relies on the checkout URL being configured via `NEXT_PUBLIC_DODO_CHECKOUT_URL`.
-- Changes remain local on `feat/sg-m019-6-hardening`; merge and push are intentionally pending review per the gated milestone instruction.
+- SG-M019.6 merged and pushed to `origin/main` at `c8404ee`.
+
+## SG-M019.7 — PNG Favicon Fallback, Contact API Hardening, Color Contrast E2E (`web/`)
+
+**Status:** Complete (local branch `feat/sg-m019-7-final-fixes`; not merged or pushed per gate)
+
+**Date:** 2027-01-02
+
+**Base:** `main` at `c8404ee` (SG-M019.6). Created `feat/sg-m019-7-final-fixes` from `main`. Scope limited to `web/` plus this ledger entry; zero changes under `engine/`, `gateway/`, `sdk/`, and zero new npm dependencies.
+
+**Delivered — PNG favicon fallback (`web/public/favicon-32x32.png`, `web/app/layout.tsx`):**
+
+- Generated a 32×32 PNG version of the SolGuard shield mark for browsers that don't support SVG favicons.
+- Added `{ url: "/favicon-32x32.png", sizes: "32x32", type: "image/png" }` to `layout.tsx` icons metadata alongside the existing SVG.
+- Served from `web/public/` so Next.js serves it as a static asset.
+
+**Delivered — Contact API hardening (`web/app/api/contact/route.ts`):**
+
+- Added in-memory rate limiter: 5 submissions per 5 minutes per client IP, with `429` and `Retry-After` on exceed.
+- Added email validation via regex, name minimum length (2 chars), message minimum length (5 chars), message maximum length (5000 chars).
+- Added email provider abstraction supporting Resend (`RESEND_API_KEY`) and SendGrid (`SENDGRID_API_KEY`) with fallback to local logging for development.
+- Never echoes sensitive data (email obfuscated in logs, provider errors not returned to client).
+
+**Delivered — Color contrast E2E tests (`web/e2e/console.spec.ts`):**
+
+- Added `contrastRatio()` helper computing WCAG contrast ratio from two CSS colors.
+- Added `assertColorContrast()` verifying WCAG AA (4.5:1 normal text, 3:1 large text) for `body`, `h1`, `h2`, `a`, `p`, and `footer` elements.
+- Added 8 new tests (4 routes × 2 viewports).
+
+**Delivered — Favicon E2E test fix (`web/e2e/console.spec.ts`):**
+
+- Updated `assertSeoTags()` to handle both SVG and PNG icon links individually (`link[rel="icon"][href="/icon.svg"]` and `link[rel="icon"][sizes="32x32"]`).
+- Added PNG favicon load check: `GET /favicon-32x32.png` returns HTTP 200 with `image/png` content type.
+
+**Security controls:**
+
+- No `localStorage`/`sessionStorage` secrets; no `dangerouslySetInnerHTML`; `NEXT_PUBLIC_DODO_CHECKOUT_URL` validation unchanged.
+- Contact API rate limiting prevents abuse; email provider errors are not echoed to client.
+- Only `web/` and `docs/ENGINEERING_LEDGER.md` changed.
+
+**Verification evidence:**
+
+| Check | Working directory | Command | Result |
+| --- | --- | --- | --- |
+| Typecheck | `web/` | `pnpm typecheck` (`tsc --noEmit`) | Pass — exit 0, no output |
+| Production build | `web/` | `pnpm build` (`next build`, Turbopack) | Pass — compiled successfully, no warnings, all routes prerendered static, exit 0 |
+| Playwright E2E | `web/` | `pnpm test:e2e` | Pass — 130/130 tests (65 per project across desktop + mobile), exit 0; 16 new tests (8 color contrast, 8 favicon-related fixes) all passing |
+| Scope check | repository root | `git diff --name-only` | Only `web/next.config.ts`, `web/app/layout.tsx`, `web/app/api/contact/route.ts`, `web/e2e/console.spec.ts`, `web/public/favicon-32x32.png`, `docs/ENGINEERING_LEDGER.md`; `engine/`, `gateway/`, `sdk/` untouched |
+
+**Known limitations / remaining:**
+
+- `script-src 'self' 'unsafe-inline'` is required for Next.js client-side hydration; this allows inline scripts but still blocks `unsafe-eval`, external scripts from other domains, and inline event handlers.
+- Contact API rate limiter is in-memory and resets on restart; not shared across replicas.
+- No live Dodo dashboard webhook delivery was exercised; Dodo compliance relies on the checkout URL being configured via `NEXT_PUBLIC_DODO_CHECKOUT_URL`.
+- Email provider (Resend/SendGrid) not configured; contact submissions are logged to stdout in local development.
+- Changes remain local on `feat/sg-m019-7-final-fixes`; merge and push are intentionally pending review per the gated milestone instruction.
 
 ## Update protocol
 

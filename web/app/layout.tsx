@@ -25,7 +25,10 @@ export const metadata: Metadata = {
       "Simulate every Solana transaction before you sign. Decode v0 and legacy wire transactions with LUT resolution, RPC SOL and SPL balance diffs, and 8 deterministic risk rules.",
     images: ["/icon.svg"],
   },
-  icons: [{ url: "/icon.svg" }],
+  icons: [
+    { url: "/icon.svg" },
+    { url: "/favicon-32x32.png", sizes: "32x32", type: "image/png" },
+  ],
   manifest: "/manifest.json",
 };
 
