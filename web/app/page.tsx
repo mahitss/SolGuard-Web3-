@@ -1,10 +1,9 @@
-import { Console } from '../components/Console';
 import type { Metadata } from 'next';
+import { Console } from '@/components/Console';
 
 export const metadata: Metadata = {
-  alternates: {
-    canonical: 'https://solguard-web.vercel.app',
-  },
+  title: 'Console — SolGuard',
+  description: 'Simulate Solana transactions before signing.',
 };
 
 export default function Home() {

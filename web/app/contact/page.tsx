@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { ContactForm } from '../../components/ContactForm';
+import { ContactForm } from '@/components/ContactForm';
 
 export const metadata: Metadata = {
   title: 'Contact — SolGuard',
@@ -11,26 +11,19 @@ export const metadata: Metadata = {
 
 export default function ContactPage() {
   return (
-    <main className="mx-auto w-full max-w-[720px] px-6 py-12">
-      <nav
-        aria-label="Breadcrumb"
-        className="mb-4 flex items-center gap-1 text-[11px] text-[#52525b]/70 no-print"
-      >
-        <a
-          href="/"
-          className="rounded transition-colors hover:text-[#111111] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111111]/20"
-        >
-          Home
-        </a>
-        <span className="mx-0.5">›</span>
-        <span aria-current="page">Contact</span>
-      </nav>
-      <h1 className="text-[20px] font-semibold tracking-tight text-[#111111]">Contact Us</h1>
-      <p className="mt-2 text-[14px] leading-7 text-[#52525b]">
-        Have questions about SolGuard, our transaction simulator, or our paid plans? Send us a
-        message and we’ll get back to you.
-      </p>
-      <ContactForm />
+    <main className="min-h-screen bg-[#fafafa] text-[#111111]">
+      <section className="sg-section-lg">
+        <div className="sg-container sg-max-w-3xl sg-mx-auto">
+          <div className="sg-text-center mb-10">
+            <h1 className="sg-text-3xl sg-font-bold mb-3">Contact Us</h1>
+            <p className="sg-text-lg text-[#52525b]">
+              Have questions about SolGuard, our transaction simulator, or our paid plans? Send us a
+              message and we'll get back to you.
+            </p>
+          </div>
+          <ContactForm />
+        </div>
+      </section>
     </main>
   );
 }
