@@ -1,4 +1,11 @@
 import { Footer } from "../../components/Footer";
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  alternates: {
+    canonical: "https://solguard-web.vercel.app/terms",
+  },
+};
 
 export default function Terms() {
   return (

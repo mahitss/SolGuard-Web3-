@@ -39,7 +39,8 @@ This ledger records milestone decisions, status, and verification evidence under
 | SG-M015.1 | Merge SG-M014.1 + Release Hygiene, v0.2.0-rc1 Manifest Sync & Smoke-Test Harness | Complete (fast-forward merged into `main` at `652e157`) |
 | SG-M015.2 | POSIX Smoke Script (`scripts/smoke.sh`) & CI Smoke Gate | Complete (fast-forward merged into `main` at `f7b5a19` and pushed to `origin/main`) |
 | SG-M016.1 | CHANGELOG.md, v0.2.0-rc1 Release Notes & Hosted Deployment Checklist | Complete (local commit on `feat/sg-m016-1-release-notes`; pending merge/push/tag) |
-| SG-M019.2 | Dodo compliance pages, SEO/OG metadata, favicon, and Playwright screenshot audit | Complete (local commit on `feat/sg-m019-2-seo-and-compliance`; not merged or pushed per gate) |
+| SG-M019.2 | Dodo compliance pages, SEO/OG metadata, favicon, and Playwright screenshot audit | Complete (merged and pushed to `origin/main` at `5351356`) |
+| SG-M019.3 | SEO hardening: metadataBase, canonical URLs, meta-tag + favicon E2E assertions | Complete (local branch `feat/sg-m019-3-seo-hardening`; not merged or pushed per gate) |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 
@@ -1917,9 +1918,52 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 
 **Known limitations / remaining:**
 
-- `metadataBase` is not set in `layout.tsx`, so Next.js resolves social images against `http://localhost:3000` in local builds (benign warning; set `metadataBase` to the production domain before a live release).
+- `metadataBase` is now set to `https://solguard-web.vercel.app` in `layout.tsx`; build warning resolved.
+- Per-route `alternates.canonical` is set on each page via page-level `metadata`.
 - No live Dodo dashboard webhook delivery was exercised; Dodo compliance relies on the checkout URL being configured via `NEXT_PUBLIC_DODO_CHECKOUT_URL`.
-- Changes remain local on `feat/sg-m019-2-seo-and-compliance`; merge and push are intentionally pending review per the gated milestone instruction.
+- SG-M019.2 merged and pushed to `origin/main` at `5351356`.
+
+## SG-M019.3 — SEO Hardening: metadataBase, Canonical URLs, Meta-Tag & Favicon E2E (`web/`)
+
+**Status:** Complete (local branch `feat/sg-m019-3-seo-hardening`; not merged or pushed per gate)
+
+**Date:** 2027-01-02
+
+**Base:** `main` at `5351356` (SG-M019.2). Created `feat/sg-m019-3-seo-hardening` from `main`. Scope limited to `web/` plus this ledger entry; zero changes under `engine/`, `gateway/`, `sdk/`, and zero new npm dependencies.
+
+**Delivered — `metadataBase` fix (`web/app/layout.tsx`):**
+
+- Added `metadataBase: new URL("https://solguard-web.vercel.app")` so OpenGraph/Twitter images and all relative metadata URLs resolve against the production domain instead of `http://localhost:3000`. Build warning eliminated.
+- Added `alternates.canonical` and `openGraph.url` pointing at the production domain.
+
+**Delivered — Per-route canonical URLs (`web/app/page.tsx`, `web/app/terms/page.tsx`, `web/app/privacy/page.tsx`, `web/app/refunds/page.tsx`):**
+
+- Each page exports page-level `metadata` with `alternates.canonical` set to its full production URL (`/`, `/terms`, `/privacy`, `/refunds`), so search engines see the correct canonical per route.
+
+**Delivered — Meta-tag + favicon E2E assertions (`web/e2e/console.spec.ts`):**
+
+- Added `assertSeoTags()` helper verifying `<title>`, `og:title`, `og:description`, `og:type`, `twitter:card`, `<link rel="canonical">`, and `<link rel="icon">` on each route.
+- Added favicon load check: `GET /icon.svg` returns HTTP 200 with `image/svg+xml` content type.
+- Added 12 new tests (4 routes × 2 viewports: desktop 1440x900, mobile 375x812).
+
+**Security controls:**
+
+- No `localStorage`/`sessionStorage` secrets; no `dangerouslySetInnerHTML`; `NEXT_PUBLIC_DODO_CHECKOUT_URL` validation unchanged.
+- Only `web/` and `docs/ENGINEERING_LEDGER.md` changed.
+
+**Verification evidence:**
+
+| Check | Working directory | Command | Result |
+| --- | --- | --- | --- |
+| Typecheck | `web/` | `pnpm typecheck` (`tsc --noEmit`) | Pass — exit 0, no output |
+| Production build | `web/` | `pnpm build` (`next build`, Turbopack) | Pass — compiled successfully, no warnings, all routes prerendered static, exit 0 |
+| Playwright E2E | `web/` | `pnpm test:e2e` | Pass — 50/50 tests (25 per project across desktop + mobile), exit 0; 12 new SEO/favicon tests all passing |
+| Scope check | repository root | `git diff --name-only` | Only `web/app/layout.tsx`, `web/app/page.tsx`, `web/app/terms/page.tsx`, `web/app/privacy/page.tsx`, `web/app/refunds/page.tsx`, `web/e2e/console.spec.ts`, `docs/ENGINEERING_LEDGER.md`; `engine/`, `gateway/`, `sdk/` untouched |
+
+**Known limitations / remaining:**
+
+- No live Dodo dashboard webhook delivery was exercised; Dodo compliance relies on the checkout URL being configured via `NEXT_PUBLIC_DODO_CHECKOUT_URL`.
+- Changes remain local on `feat/sg-m019-3-seo-hardening`; merge and push are intentionally pending review per the gated milestone instruction.
 
 ## Update protocol
 

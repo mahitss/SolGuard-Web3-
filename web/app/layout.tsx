@@ -3,14 +3,19 @@ import type { ReactNode } from "react";
 import "./globals.css";
 
 export const metadata: Metadata = {
+  metadataBase: new URL("https://solguard-web.vercel.app"),
   title: "SolGuard — Solana Transaction Simulator & Security Firewall",
   description:
     "Simulate every Solana transaction before you sign. Decode v0 and legacy wire transactions with LUT resolution, RPC SOL and SPL balance diffs, and 8 deterministic risk rules.",
+  alternates: {
+    canonical: "https://solguard-web.vercel.app",
+  },
   openGraph: {
     title: "SolGuard — Solana Transaction Simulator & Security Firewall",
     description:
       "Simulate every Solana transaction before you sign. Decode v0 and legacy wire transactions with LUT resolution, RPC SOL and SPL balance diffs, and 8 deterministic risk rules.",
     type: "website",
+    url: "https://solguard-web.vercel.app",
     images: [{ url: "/icon.svg" }],
   },
   twitter: {

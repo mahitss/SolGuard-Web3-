@@ -929,3 +929,63 @@ for (const route of AUDIT_ROUTES) {
     await assertRouteHealthy(page, route);
   });
 }
+
+/**
+ * Asserts SEO / OpenGraph / Twitter metadata and the favicon link render
+ * correctly in the document head for a given route.
+ */
+async function assertSeoTags(page: Page, route: string): Promise<void> {
+  await installGatewayRoutes(page);
+  await page.goto(route);
+
+  const title = await page.title();
+  expect(title).toContain("SolGuard");
+
+  const ogTitle = page.locator('meta[property="og:title"]');
+  await expect(ogTitle).toHaveAttribute(
+    "content",
+    "SolGuard — Solana Transaction Simulator & Security Firewall",
+  );
+
+  const ogDescription = page.locator('meta[property="og:description"]');
+  await expect(ogDescription).toHaveAttribute(
+    "content",
+    "Simulate every Solana transaction before you sign. Decode v0 and legacy wire transactions with LUT resolution, RPC SOL and SPL balance diffs, and 8 deterministic risk rules.",
+  );
+
+  const ogType = page.locator('meta[property="og:type"]');
+  await expect(ogType).toHaveAttribute("content", "website");
+
+  const twitterCard = page.locator('meta[name="twitter:card"]');
+  await expect(twitterCard).toHaveAttribute("content", "summary_large_image");
+
+  const canonical = page.locator('link[rel="canonical"]');
+  await expect(canonical).toHaveAttribute(
+    "href",
+    `https://solguard-web.vercel.app${route === "/" ? "" : route}`,
+  );
+
+  const icon = page.locator('link[rel="icon"]');
+  await expect(icon).toHaveAttribute("href", "/icon.svg");
+
+  // Favicon must load successfully.
+  const faviconRes = await page.request.fetch(
+    "http://127.0.0.1:3100/icon.svg",
+  );
+  expect(faviconRes.status()).toBe(200);
+  expect(faviconRes.headers()["content-type"]).toContain("image/svg+xml");
+}
+
+const SEO_ROUTES = ["/", "/terms", "/privacy", "/refunds"];
+
+for (const route of SEO_ROUTES) {
+  test(`${route} — SEO tags + favicon (desktop 1440x900)`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await assertSeoTags(page, route);
+  });
+
+  test(`${route} — SEO tags + favicon (mobile 375x812)`, async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await assertSeoTags(page, route);
+  });
+}
