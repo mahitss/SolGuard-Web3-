@@ -1,40 +1,44 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import type { ReactNode } from 'react';
+import { OG_DESCRIPTION, OG_TITLE, SITE_URL } from '@/lib/seo';
 import './globals.css';
 
 export const metadata: Metadata = {
-  metadataBase: new URL('https://solguard-web.vercel.app'),
-  title: 'SolGuard — Solana Transaction Simulator & Security Firewall',
-  description:
-    'Simulate every Solana transaction before you sign. Decode v0 and legacy wire transactions with LUT resolution, RPC SOL and SPL balance diffs, and 8 deterministic risk rules.',
+  metadataBase: new URL(SITE_URL),
+  title: OG_TITLE,
+  description: OG_DESCRIPTION,
   alternates: {
-    canonical: 'https://solguard-web.vercel.app',
+    canonical: SITE_URL,
   },
   openGraph: {
-    title: 'SolGuard — Solana Transaction Simulator & Security Firewall',
-    description:
-      'Simulate every Solana transaction before you sign. Decode v0 and legacy wire transactions with LUT resolution, RPC SOL and SPL balance diffs, and 8 deterministic risk rules.',
+    title: OG_TITLE,
+    description: OG_DESCRIPTION,
     type: 'website',
-    url: 'https://solguard-web.vercel.app',
+    url: SITE_URL,
+    siteName: 'SolGuard',
     images: [{ url: '/icon.svg' }],
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'SolGuard — Solana Transaction Simulator & Security Firewall',
-    description:
-      'Simulate every Solana transaction before you sign. Decode v0 and legacy wire transactions with LUT resolution, RPC SOL and SPL balance diffs, and 8 deterministic risk rules.',
+    title: OG_TITLE,
+    description: OG_DESCRIPTION,
     images: ['/icon.svg'],
   },
-  icons: [{ url: '/icon.svg' }, { url: '/favicon-32x32.png', sizes: '32x32', type: 'image/png' }],
-  manifest: '/manifest.json',
+  icons: [
+    { url: '/icon.svg', type: 'image/svg+xml' },
+    { url: '/favicon-32x32.png', sizes: '32x32', type: 'image/png' },
+  ],
+  manifest: '/manifest.webmanifest',
+};
+
+export const viewport: Viewport = {
+  themeColor: '#070b16',
 };
 
 export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
   return (
-    <html lang="en" className="light">
-      <body className="min-h-screen bg-[#fafafa] text-[#111111] antialiased selection:bg-[#111111] selection:text-white">
-        {children}
-      </body>
+    <html lang="en">
+      <body className="min-h-screen bg-[#f8fafc] text-[#0b1220] antialiased">{children}</body>
     </html>
   );
 }

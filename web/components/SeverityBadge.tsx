@@ -10,8 +10,8 @@ interface SeverityStyle {
 const SEVERITY_STYLES: Record<RiskSeverity, SeverityStyle> = {
   Safe: {
     badge: 'border-emerald-200 bg-emerald-50 text-emerald-800',
-    dot: 'bg-emerald-600',
-    bar: 'bg-emerald-600',
+    dot: 'bg-emerald-500',
+    bar: 'bg-emerald-500',
     banner: 'border-emerald-200 bg-emerald-50/70',
   },
   Caution: {
@@ -21,10 +21,10 @@ const SEVERITY_STYLES: Record<RiskSeverity, SeverityStyle> = {
     banner: 'border-amber-200 bg-amber-50/70',
   },
   CriticalBlock: {
-    badge: 'border-red-200 bg-red-50 text-red-800',
-    dot: 'bg-red-600',
-    bar: 'bg-red-600',
-    banner: 'border-red-200 bg-red-50/70',
+    badge: 'border-rose-200 bg-rose-50 text-rose-800',
+    dot: 'bg-rose-500',
+    bar: 'bg-rose-500',
+    banner: 'border-rose-200 bg-rose-50/70',
   },
 };
 
@@ -40,7 +40,7 @@ export function SeverityBadge({ severity }: { severity: RiskSeverity }) {
   const style = SEVERITY_STYLES[severity];
   return (
     <span
-      className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xl font-semibold tracking-[-0.02em] sm:text-2xl ${style.badge}`}
+      className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xl font-semibold tracking-[-0.02em] ${style.badge}`}
     >
       <span className={`h-2 w-2 rounded-full ${style.dot}`} aria-hidden="true" />
       {severity}

@@ -2333,6 +2333,63 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 - No live Dodo dashboard webhook delivery was exercised; Dodo compliance relies on the checkout URL being configured via `NEXT_PUBLIC_DODO_CHECKOUT_URL`.
 - Changes remain local on `feat/sg-m019-9-production-readiness`; merge and push are intentionally pending review per the gated milestone instruction.
 
+## SG-M022 — Premium UI Overhaul Completion (`web/`)
+
+**Status:** Complete (feature branch `feat/sg-m022-premium-ui-completion`; merged to `main` and pushed to `origin/main`)
+
+**Date:** 2027-01-02
+
+**Base:** `main` at `8191b8a` (SG-M021 partial UI refinement). Scope limited to `web/` plus this ledger entry; zero changes under `engine/`, `gateway/`, `sdk/`. Zero new npm dependencies.
+
+**Delivered — Shared design system & public shell (`web/app/globals.css`, `web/components/Layout.tsx`, `Navbar.tsx`, `Footer.tsx`, `PageHeader.tsx`, `SiteLogo.tsx`, `LegalPage.tsx`):**
+
+- Replaced legacy utility classes with a cohesive deep-slate/cyan security palette, buttons, cards, inputs, badges, alerts, code blocks, modal/avatar styles, reduced-motion support, and print styles.
+- Shared `Layout` provides a skip link, sticky dark `Navbar`, `main#main-content` with an `aria-label`, and a shared dark `Footer` with Product/Company/Legal links.
+- `PageHeader` provides a consistent dark hero with optional `Breadcrumb` navigation; `LegalPage` composes the shared shell, breadcrumb, legal navigation, last-updated card, and numbered policy sections.
+
+**Delivered — Console & live workbench (`web/app/page.tsx`, `web/app/simulator/page.tsx`, `web/components/Console.tsx`, `Hero.tsx`, `StatusBar.tsx`, `Capabilities.tsx`, `HowItWorks.tsx`, `PlansBilling.tsx`, `Playground.tsx`, `RiskReportPanel.tsx`, `ApiKeyDialog.tsx`, `SeverityBadge.tsx`):**
+
+- `/` renders the full `Console` again and `/simulator` now renders the same console instead of a placeholder page.
+- Restyled the gateway status bar, hero, capability cards, SDK steps, pricing section, playground, risk report, telemetry, findings, and API key dialog while preserving all E2E copy, IDs, roles, progressbar names, and gateway request behavior.
+- Preserved memory-only API key handling, telemetry delta classes (`text-red-300`/`text-emerald-300` with semantic inline overrides), and test-mode Dodo checkout/plan status flows.
+
+**Delivered — Public, auth, admin, utility, and legal routes:**
+
+- Rewrote `/about`, `/pricing`, `/docs`, `/contact`, `/blog`, `/changelog`, `/status`, `/login`, `/register`, `/admin`, `/admin/users`, and `/admin/analytics` with the shared shell/primitives, standard Tailwind styling, and real content instead of placeholders, emoji visuals, inline style blocks, dead `href="#"` links, or undefined classes.
+- Added `AdminShell` and `AdminUsersTable` for consistent admin navigation and searchable users.
+- Rewrote `/terms`, `/privacy`, and `/refunds` using `LegalPage` with legal text preserved, breadcrumbs, `aria-current="page"`, and route-specific metadata/canonical URLs.
+- Rewrote not-found, error, and loading states with branded, accessible layouts.
+
+**Delivered — SEO, PWA, and config hygiene (`web/lib/seo.ts`, `web/app/layout.tsx`, `web/app/manifest.ts`, `web/app/sitemap.ts`, `web/app/robots.ts`):**
+
+- Added `createPageMetadata()` for route-specific canonical URLs and consistent Open Graph/Twitter tags across public routes; root metadata now points to `/manifest.webmanifest`.
+- Manifest exposes SolGuard name, `start_url: '/'`, standalone display, and SVG icon; sitemap normalizes the root URL.
+- Added generated `next-env.d.ts` to `.prettierignore` and ESLint ignores so formatting/lint remain stable after `next build`.
+
+**Delivered — Security & accessibility controls:**
+
+- Preserved CSP and security headers in `next.config.ts`; no secrets in localStorage/sessionStorage; no `dangerouslySetInnerHTML`; no unsafe `target="_blank"` links; Dodo checkout URL validation unchanged.
+- Legal pages retain exactly one `h1`, `main[aria-label]`, skip link, and breadcrumb navigation with `Home` + current page `aria-current="page"`.
+- All local links resolve; no horizontal overflow on 1440x900 and 375x812 audits; all 17 routes checked for HTTP status, overflow, single `h1`, and console/page errors (only expected unmocked gateway health fetch errors in the ad-hoc local audit).
+
+**Verification evidence:**
+
+| Check | Working directory | Command | Result |
+| --- | --- | --- | --- |
+| Typecheck | `web/` | `pnpm typecheck` (`tsc --noEmit`) | Pass — exit 0, no output |
+| Lint | `web/` | `pnpm lint` (`eslint . --ext .ts,.tsx`) | Pass — exit 0, 0 errors, 0 warnings |
+| Format check | `web/` | `pnpm format:check` (`prettier --check .`) | Pass — all matched files formatted |
+| Production build | `web/` | `pnpm build` (`next build`, Turbopack) | Pass — compiled successfully, 23 routes generated, `/manifest.webmanifest` emitted |
+| Playwright E2E | `web/` | `pnpm test:e2e` | Pass — 138/138 tests (desktop + mobile), exit 0 |
+| Route audit | `web/` | temporary Playwright script (removed) | 17 routes x 2 viewports: correct status, no horizontal overflow, one `h1` per route, no unexpected console/page errors |
+
+**Known limitations / remaining:**
+
+- `script-src 'self' 'unsafe-inline'` remains required for Next.js client-side hydration.
+- Contact API rate limiter and email provider behavior are unchanged (in-memory limiter; provider not configured locally).
+- No live Dodo dashboard webhook delivery was exercised; test-mode checkout remains gated by `NEXT_PUBLIC_DODO_CHECKOUT_URL`.
+- Screenshot artifacts live only in the git-ignored `web/test-results/` folder and were not committed.
+
 ## Update protocol
 
 1. Record each milestone with its scope, status, and date.

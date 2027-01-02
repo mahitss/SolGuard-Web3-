@@ -1,8 +1,19 @@
 export default function Loading() {
   return (
-    <div className="mx-auto w-full max-w-[720px] px-6 py-12 flex flex-col items-center gap-4">
-      <div className="flex h-8 w-8 flex-col items-center justify-center rounded-full border-4 border-[#e4e4e7] border-t-[#111111] animate-[spin_1s_linear_infinite]"></div>
-      <p className="text-[13px] leading-6 text-[#52525b]">Loading…</p>
+    <div
+      role="status"
+      aria-live="polite"
+      className="flex min-h-screen flex-col items-center justify-center gap-4 bg-[#070b16] text-slate-300"
+    >
+      <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-white/10 bg-white/5">
+        <div
+          className="h-5 w-5 animate-spin rounded-full border-2 border-white/20 border-t-sky-300"
+          aria-hidden="true"
+        />
+      </div>
+      <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-slate-400">
+        Loading SolGuard…
+      </p>
     </div>
   );
 }

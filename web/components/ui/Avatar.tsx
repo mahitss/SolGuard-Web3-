@@ -17,7 +17,12 @@ export function Avatar({ src, alt, size = 'md', children, className, ...props }:
   };
   return (
     <div className={['sg-avatar', sizes[size], className].filter(Boolean).join(' ')} {...props}>
-      {src ? <img src={src} alt={alt ?? 'Avatar'} /> : <span aria-hidden>{children ?? '?'}</span>}
+      {src ? (
+        // eslint-disable-next-line @next/next/no-img-element -- avatar renders caller-supplied remote URLs
+        <img src={src} alt={alt ?? 'Avatar'} />
+      ) : (
+        <span aria-hidden>{children ?? '?'}</span>
+      )}
     </div>
   );
 }

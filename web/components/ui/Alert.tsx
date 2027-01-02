@@ -19,11 +19,7 @@ export function Alert({ className, variant = 'info', title, ...props }: AlertPro
       className={['sg-alert', variants[variant], className].filter(Boolean).join(' ')}
       {...props}
     >
-      {title && (
-        <strong className="font-semibold" style={{ marginRight: '0.5rem' }}>
-          {title}
-        </strong>
-      )}
+      {title && <strong className="mr-2 font-semibold">{title}</strong>}
       {props.children}
     </div>
   );
