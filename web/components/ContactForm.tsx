@@ -25,6 +25,11 @@ export function ContactForm() {
 
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
+        if (res.status === 429) {
+          throw new Error(
+            'Rate limit reached. Please wait a few minutes before sending another message.'
+          );
+        }
         throw new Error(body?.error?.message || 'Submission failed.');
       }
 
@@ -38,14 +43,31 @@ export function ContactForm() {
 
   if (status === 'success') {
     return (
-      <section className="mt-8 p-6 rounded-md bg-[#f4f4f5] border border-[#e4e4e7]">
-        <h2 className="text-[15px] font-semibold text-[#111111]">Message sent.</h2>
-        <p className="mt-1 text-[13px] leading-6 text-[#52525b]">
-          Thanks for reaching out. We’ll get back to you shortly.
+      <section
+        aria-live="polite"
+        className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-6 sm:p-8"
+      >
+        <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-200 bg-white text-emerald-600">
+          <svg viewBox="0 0 20 20" fill="none" className="h-5 w-5" aria-hidden="true">
+            <path
+              d="M4.5 10.5l3.4 3.4 7.6-7.8"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </div>
+        <h2 className="mt-4 text-lg font-semibold tracking-[-0.02em] text-emerald-950">
+          Message sent.
+        </h2>
+        <p className="mt-1.5 text-[13px] leading-6 text-emerald-800/80">
+          Thanks for reaching out. We&rsquo;ll get back to you shortly.
         </p>
         <button
+          type="button"
           onClick={() => setStatus('idle')}
-          className="mt-4 inline-flex items-center gap-2 rounded-md border border-[#e4e4e7] bg-[#ffffff] px-4 py-2 text-[13px] font-medium text-[#111111] transition-colors hover:bg-[#f4f4f5] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111111]/20"
+          className="mt-5 inline-flex h-9 items-center justify-center rounded-lg border border-emerald-300 bg-white px-3.5 text-xs font-semibold text-emerald-900 transition-colors hover:bg-emerald-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/30"
         >
           Send another message
         </button>
@@ -54,43 +76,47 @@ export function ContactForm() {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="mt-8 space-y-4" noValidate>
-      <div className="space-y-2">
-        <label htmlFor="contact-name" className="block text-[13px] font-medium text-[#111111]">
-          Name
-        </label>
-        <input
-          id="contact-name"
-          name="name"
-          value={formData.name}
-          onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-          placeholder="Your name"
-          required
-          minLength={2}
-          className="w-full rounded-md border border-[#e4e4e7] bg-[#ffffff] px-3 py-2 text-[13px] text-[#111111] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111111]/20 disabled:bg-[#f4f4f5]"
-          disabled={status === 'submitting'}
-        />
+    <form onSubmit={handleSubmit} className="space-y-5" noValidate>
+      <div className="grid gap-5 sm:grid-cols-2">
+        <div>
+          <label htmlFor="contact-name" className="sg-label">
+            Name
+          </label>
+          <input
+            id="contact-name"
+            name="name"
+            value={formData.name}
+            onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+            placeholder="Your name"
+            required
+            minLength={2}
+            autoComplete="name"
+            className="sg-input"
+            disabled={status === 'submitting'}
+          />
+        </div>
+
+        <div>
+          <label htmlFor="contact-email" className="sg-label">
+            Email
+          </label>
+          <input
+            id="contact-email"
+            name="email"
+            type="email"
+            value={formData.email}
+            onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+            placeholder="you@example.com"
+            required
+            autoComplete="email"
+            className="sg-input"
+            disabled={status === 'submitting'}
+          />
+        </div>
       </div>
 
-      <div className="space-y-2">
-        <label htmlFor="contact-email" className="block text-[13px] font-medium text-[#111111]">
-          Email
-        </label>
-        <input
-          id="contact-email"
-          name="email"
-          type="email"
-          value={formData.email}
-          onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-          placeholder="you@example.com"
-          required
-          className="w-full rounded-md border border-[#e4e4e7] bg-[#ffffff] px-3 py-2 text-[13px] text-[#111111] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111111]/20 disabled:bg-[#f4f4f5]"
-          disabled={status === 'submitting'}
-        />
-      </div>
-
-      <div className="space-y-2">
-        <label htmlFor="contact-message" className="block text-[13px] font-medium text-[#111111]">
+      <div>
+        <label htmlFor="contact-message" className="sg-label">
           Message
         </label>
         <textarea
@@ -102,21 +128,43 @@ export function ContactForm() {
           required
           minLength={5}
           maxLength={5000}
-          rows={4}
-          className="w-full rounded-md border border-[#e4e4e7] bg-[#ffffff] px-3 py-2 text-[13px] text-[#111111] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111111]/20 disabled:bg-[#f4f4f5]"
+          rows={5}
+          className="sg-input resize-y"
           disabled={status === 'submitting'}
         />
       </div>
 
-      {errorMessage && <p className="text-[13px] leading-6 text-[#b91c1c]">{errorMessage}</p>}
+      {errorMessage ? (
+        <p
+          role="alert"
+          className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-[13px] leading-6 text-rose-800"
+        >
+          {errorMessage}
+        </p>
+      ) : null}
 
-      <button
-        type="submit"
-        disabled={status === 'submitting'}
-        className="inline-flex items-center gap-2 rounded-md border border-[#e4e4e7] bg-[#111111] px-4 py-2 text-[13px] font-medium text-white transition-colors hover:bg-[#52525b] disabled:bg-[#f4f4f5] disabled:text-[#52525b] disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111111]/20"
-      >
-        {status === 'submitting' ? 'Sending…' : 'Send message'}
-      </button>
+      <div className="flex flex-col gap-3 border-t border-slate-100 pt-5 sm:flex-row sm:items-center sm:justify-between">
+        <p className="text-[11.5px] leading-5 text-slate-500">
+          We only use your details to reply to this message. Never send private keys or seed
+          phrases.
+        </p>
+        <button
+          type="submit"
+          disabled={status === 'submitting'}
+          className="sg-btn sg-btn-primary shrink-0 disabled:opacity-60"
+        >
+          {status === 'submitting' ? 'Sending…' : 'Send message'}
+          <svg viewBox="0 0 20 20" fill="none" className="h-3.5 w-3.5" aria-hidden="true">
+            <path
+              d="M4.5 10h11m-4-4l4 4-4 4"
+              stroke="currentColor"
+              strokeWidth="1.7"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </button>
+      </div>
     </form>
   );
 }

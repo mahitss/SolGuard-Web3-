@@ -52,63 +52,72 @@ export function HowItWorks() {
     <section
       id="how-it-works"
       aria-labelledby="how-it-works-heading"
-      className="scroll-mt-28 border-b border-[#e4e4e7] bg-[#fafafa] py-16 sm:scroll-mt-24 sm:py-24"
+      className="scroll-mt-24 border-b border-slate-200/80 bg-[#f6f8fb] py-20 sm:py-28"
     >
       <div className="mx-auto w-full max-w-[1200px] px-4 sm:px-6">
         <div className="mx-auto max-w-2xl text-center">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#52525b]">
+          <p className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-1 text-[10.5px] font-semibold uppercase tracking-[0.16em] text-slate-600">
             How It Works
           </p>
           <h2
             id="how-it-works-heading"
-            className="mt-2 text-balance text-3xl font-semibold tracking-[-0.04em] text-[#111111] sm:text-4xl"
+            className="mt-4 text-balance text-3xl font-semibold tracking-[-0.04em] text-[#0b1220] sm:text-4xl"
           >
             Three steps from wire bytes to a confident verdict.
           </h2>
-          <p className="mt-3 text-sm leading-6 text-[#52525b] sm:text-base">
+          <p className="mt-4 text-pretty text-sm leading-6 text-slate-600 sm:text-base sm:leading-7">
             Deterministic by design. The same request produces the same report every time, with no
             hidden heuristics.
           </p>
         </div>
 
-        <ol className="mt-10 grid gap-6 md:grid-cols-3 md:gap-0 md:divide-x md:divide-[#e4e4e7]">
+        <ol className="mt-12 grid gap-4 md:grid-cols-3 md:gap-5">
           {STEPS.map((step) => (
-            <li key={step.number} className="min-w-0 md:px-7 md:first:pl-0 md:last:pr-0">
-              <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#e4e4e7] bg-white font-mono text-[11px] font-semibold tabular-nums text-[#111111]">
+            <li
+              key={step.number}
+              className="min-w-0 rounded-2xl border border-slate-200 bg-white p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+            >
+              <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#0b1220] font-mono text-[11px] font-semibold tabular-nums text-sky-300 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)]">
                 {step.number}
               </span>
-              <h3 className="mt-4 text-base font-semibold tracking-[-0.02em] text-[#111111]">
+              <h3 className="mt-4 text-[15px] font-semibold tracking-[-0.02em] text-[#0b1220]">
                 {step.title}
               </h3>
-              <p className="mt-2 text-[13px] leading-6 text-[#52525b]">{step.description}</p>
+              <p className="mt-2 text-[13px] leading-6 text-slate-600">{step.description}</p>
             </li>
           ))}
         </ol>
 
-        <div className="mx-auto mt-12 max-w-3xl overflow-hidden rounded-2xl border border-[#27272a] bg-[#18181b] shadow-[0_20px_50px_rgba(17,17,17,0.14)] sm:mt-16">
-          <div className="flex items-center justify-between gap-3 border-b border-white/10 bg-[#1f1f23] px-3 py-2.5 sm:px-4">
-            <div className="flex min-w-0 items-center gap-2.5">
-              <span className="flex items-center gap-1.5" aria-hidden="true">
-                <span className="h-2 w-2 rounded-full bg-white/20" />
-                <span className="h-2 w-2 rounded-full bg-white/20" />
-                <span className="h-2 w-2 rounded-full bg-white/20" />
-              </span>
-              <span className="truncate font-mono text-[11px] text-[#a1a1aa]">
-                quickstart.ts · @solguard/sdk
-              </span>
+        <div className="relative mx-auto mt-14 max-w-3xl sm:mt-16">
+          <div
+            className="absolute -inset-3 rounded-[1.75rem] bg-gradient-to-r from-sky-400/15 via-cyan-300/10 to-indigo-400/15 blur-2xl"
+            aria-hidden="true"
+          />
+          <div className="relative overflow-hidden rounded-2xl border border-white/10 bg-[#070b16] shadow-[0_28px_70px_-24px_rgba(7,11,22,0.55)]">
+            <div className="flex items-center justify-between gap-3 border-b border-white/10 bg-white/[0.03] px-4 py-3">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span className="flex items-center gap-1.5" aria-hidden="true">
+                  <span className="h-2.5 w-2.5 rounded-full bg-rose-400/60" />
+                  <span className="h-2.5 w-2.5 rounded-full bg-amber-400/60" />
+                  <span className="h-2.5 w-2.5 rounded-full bg-emerald-400/60" />
+                </span>
+                <span className="truncate font-mono text-[11px] text-slate-400">
+                  quickstart.ts · @solguard/sdk
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleCopy()}
+                aria-label={copied ? 'SDK snippet copied' : 'Copy SDK code snippet'}
+                className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-white/10 bg-white/5 px-2.5 text-[11px] font-medium text-slate-200 transition-colors duration-150 hover:bg-white/10"
+              >
+                {copied ? 'Copied' : 'Copy'}
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => void handleCopy()}
-              aria-label={copied ? 'SDK snippet copied' : 'Copy SDK code snippet'}
-              className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-white/10 bg-white/5 px-2.5 text-[11px] font-medium text-[#e4e4e7] transition-colors duration-150 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/30"
-            >
-              {copied ? 'Copied' : 'Copy'}
-            </button>
+            <pre className="overflow-x-auto p-4 font-mono text-[12px] leading-6 text-slate-200 sm:p-5">
+              <code>{SDK_SNIPPET}</code>
+            </pre>
           </div>
-          <pre className="overflow-x-auto p-4 font-mono text-[12px] leading-6 text-[#e4e4e7] sm:p-5 sm:text-[12.5px]">
-            <code>{SDK_SNIPPET}</code>
-          </pre>
         </div>
       </div>
     </section>

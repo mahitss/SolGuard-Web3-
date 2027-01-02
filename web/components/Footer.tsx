@@ -1,145 +1,93 @@
-'use client';
+import { SiteLogo } from './SiteLogo';
 
-import * as React from 'react';
+const FOOTER_GROUPS = [
+  {
+    heading: 'Product',
+    links: [
+      { href: '/simulator', label: 'Simulator' },
+      { href: '/pricing', label: 'Pricing' },
+      { href: '/docs', label: 'Documentation' },
+      { href: '/status', label: 'System Status' },
+    ],
+  },
+  {
+    heading: 'Company',
+    links: [
+      { href: '/about', label: 'About' },
+      { href: '/blog', label: 'Blog' },
+      { href: '/changelog', label: 'Changelog' },
+      { href: '/contact', label: 'Contact' },
+    ],
+  },
+  {
+    heading: 'Legal',
+    links: [
+      { href: '/terms', label: 'Terms of Service' },
+      { href: '/privacy', label: 'Privacy Policy' },
+      { href: '/refunds', label: 'Refund Policy' },
+    ],
+  },
+];
 
 export function Footer() {
   return (
-    <footer className="sg-footer">
-      <div className="sg-container">
-        <div className="sg-footer-top">
-          <div className="sg-footer-brand">
-            <a href="/" className="sg-navbar-brand-link">
-              <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-                <rect width="32" height="32" rx="7" fill="#0f172a" />
-                <path
-                  d="M16 5.5l8.25 3.3v5.5c0 4.9-3.1 8.35-8.25 10.95-5.15-2.6-8.25-6.05-8.25-10.95v-5.5L16 5.5z"
-                  fill="none"
-                  stroke="#ffffff"
-                  stroke-width="1.8"
-                  stroke-linejoin="round"
-                />
-                <path
-                  d="M12.2 16.1l2.5 2.5 5-5.1"
-                  fill="none"
-                  stroke="#ffffff"
-                  stroke-width="1.8"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                />
-              </svg>
-              <span className="sg-navbar-brand-text">SolGuard</span>
+    <footer className="border-t border-white/10 bg-[#070b16] text-slate-400">
+      <div className="mx-auto w-full max-w-[1200px] px-5 py-14 sm:px-8 sm:py-16">
+        <div className="grid gap-10 lg:grid-cols-[1.4fr_2fr] lg:gap-16">
+          <div className="max-w-sm">
+            <a href="/" className="inline-flex items-center gap-2.5" aria-label="SolGuard home">
+              <SiteLogo />
+              <span className="text-[15px] font-semibold tracking-[-0.025em] text-white">
+                SolGuard
+              </span>
             </a>
-            <p className="sg-footer-tagline">
+            <p className="mt-4 text-[13px] leading-6 text-slate-400">
               Pre-execution transaction security for Solana. Decode, enrich, and enforce
               deterministic verdicts before a wallet signs.
             </p>
-          </div>
-
-          <div className="sg-footer-links">
-            <div className="sg-footer-link-group">
-              <h3 className="sg-footer-heading">Product</h3>
-              <ul>
-                <li>
-                  <a href="/">Dashboard</a>
-                </li>
-                <li>
-                  <a href="/simulator">Simulator</a>
-                </li>
-                <li>
-                  <a href="/docs">Documentation</a>
-                </li>
-                <li>
-                  <a href="/pricing">Pricing</a>
-                </li>
-              </ul>
-            </div>
-            <div className="sg-footer-link-group">
-              <h3 className="sg-footer-heading">Legal</h3>
-              <ul>
-                <li>
-                  <a href="/terms">Terms of Service</a>
-                </li>
-                <li>
-                  <a href="/privacy">Privacy Policy</a>
-                </li>
-                <li>
-                  <a href="/refunds">Refund Policy</a>
-                </li>
-                <li>
-                  <a href="/contact">Contact Us</a>
-                </li>
-              </ul>
-            </div>
-            <div className="sg-footer-link-group">
-              <h3 className="sg-footer-heading">Company</h3>
-              <ul>
-                <li>
-                  <a href="/about">About</a>
-                </li>
-                <li>
-                  <a href="/blog">Blog</a>
-                </li>
-                <li>
-                  <a href="/changelog">Changelog</a>
-                </li>
-                <li>
-                  <a href="/status">System Status</a>
-                </li>
-              </ul>
+            <div className="mt-5 inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-[11px] font-medium text-slate-300">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
+              Zero-custody · Non-custodial by design
             </div>
           </div>
 
-          <div className="sg-footer-newsletter">
-            <h3 className="sg-footer-heading">Stay Updated</h3>
-            <p className="sg-footer-newsletter-desc">
-              Subscribe to receive security updates and product announcements.
-            </p>
-            <form className="sg-newsletter-form" onSubmit={(e) => e.preventDefault()}>
-              <input type="email" placeholder="Enter your email" className="sg-input" required />
-              <button type="submit" className="sg-btn sg-btn-primary sg-btn-sm">
-                Subscribe
-              </button>
-            </form>
+          <div className="grid grid-cols-2 gap-8 sm:grid-cols-3">
+            {FOOTER_GROUPS.map((group) => (
+              <div key={group.heading}>
+                <h2 className="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500">
+                  {group.heading}
+                </h2>
+                <ul className="mt-4 flex flex-col gap-2.5">
+                  {group.links.map((link) => (
+                    <li key={link.href}>
+                      <a
+                        href={link.href}
+                        className="text-[13px] text-slate-400 transition-colors hover:text-white"
+                      >
+                        {link.label}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
           </div>
         </div>
 
-        <div className="sg-footer-bottom">
-          <div className="sg-footer-legal">
-            <a href="/terms">Terms of Service</a>
-            <a href="/privacy">Privacy Policy</a>
-            <a href="/refunds">Refund Policy</a>
-            <a href="/contact">Contact</a>
-          </div>
-          <div className="sg-footer-copyright">
-            © {new Date().getFullYear()} SolGuard. All rights reserved.
-          </div>
-          <div className="sg-footer-social">
-            <a
-              href="#"
-              aria-label="GitHub"
-              className="sg-social-link"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              <span aria-hidden>⌘</span>
+        <div className="mt-12 flex flex-col gap-3 border-t border-white/10 pt-6 text-[12px] text-slate-500 sm:flex-row sm:items-center sm:justify-between">
+          <p>© {new Date().getFullYear()} SolGuard. All rights reserved.</p>
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+            <a href="/terms" className="transition-colors hover:text-slate-300">
+              Terms
             </a>
-            <a
-              href="#"
-              aria-label="Twitter"
-              className="sg-social-link"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              <span aria-hidden>𝕏</span>
+            <a href="/privacy" className="transition-colors hover:text-slate-300">
+              Privacy
             </a>
-            <a
-              href="#"
-              aria-label="LinkedIn"
-              className="sg-social-link"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              <span aria-hidden>in</span>
+            <a href="/refunds" className="transition-colors hover:text-slate-300">
+              Refunds
+            </a>
+            <a href="/contact" className="transition-colors hover:text-slate-300">
+              Contact
             </a>
           </div>
         </div>

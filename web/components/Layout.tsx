@@ -1,30 +1,24 @@
-'use client';
-
-import * as React from 'react';
+import type { ReactNode } from 'react';
 import { Navbar } from './Navbar';
 import { Footer } from './Footer';
 
 type LayoutProps = {
-  children: React.ReactNode;
-  title?: string;
+  children: ReactNode;
+  /** Accessible name for the main landmark (required for screen readers). */
+  ariaLabel: string;
   showNavbar?: boolean;
   showFooter?: boolean;
 };
 
-export function Layout({ children, title, showNavbar = true, showFooter = true }: LayoutProps) {
+export function Layout({ children, ariaLabel, showNavbar = true, showFooter = true }: LayoutProps) {
   return (
-    <div className="sg-layout">
-      <span className="sg-skip-link">Skip to content</span>
+    <div className="flex min-h-screen flex-col bg-[#f8fafc] text-[#0b1220]">
+      <a href="#main-content" className="sg-skip-link">
+        Skip to content
+      </a>
       {showNavbar && <Navbar />}
-      <main className="sg-main" id="main-content">
-        {title && (
-          <header className="sg-page-header">
-            <div className="sg-container">
-              <h1 className="sg-page-title">{title}</h1>
-            </div>
-          </header>
-        )}
-        <div className="sg-container">{children}</div>
+      <main id="main-content" aria-label={ariaLabel} className="flex-1">
+        {children}
       </main>
       {showFooter && <Footer />}
     </div>

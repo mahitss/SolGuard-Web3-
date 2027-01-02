@@ -128,7 +128,10 @@ export function Console() {
     health.gateway === 'checking' ? 'Checking' : workbenchHealthy ? 'Live' : 'Degraded';
 
   return (
-    <div id="top" className="flex min-h-screen flex-col bg-[#fafafa] text-[#111111]">
+    <div id="top" className="flex min-h-screen flex-col bg-[#f6f8fb] text-[#0b1220]">
+      <a href="#main-content" className="sg-skip-link">
+        Skip to content
+      </a>
       <StatusBar
         health={health}
         checking={checking}
@@ -143,46 +146,55 @@ export function Console() {
         onClose={() => setApiKeyOpen(false)}
       />
 
-      <main className="flex flex-1 flex-col">
+      <main
+        id="main-content"
+        aria-label="SolGuard transaction simulator console"
+        className="flex flex-1 flex-col"
+      >
         <Hero />
 
         <section
           id="simulator"
           aria-labelledby="simulator-heading"
-          className="scroll-mt-24 border-b border-[#e4e4e7] bg-[#fafafa] py-14 sm:scroll-mt-20 sm:py-20"
+          className="relative scroll-mt-24 border-b border-slate-200/80 bg-[#f6f8fb] py-16 sm:scroll-mt-20 sm:py-24"
         >
           <div className="mx-auto w-full max-w-[1280px] px-4 sm:px-6">
             <div className="mx-auto max-w-2xl text-center">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#52525b]">
+              <p className="inline-flex items-center gap-2 rounded-full border border-sky-200 bg-sky-50 px-3 py-1 text-[10.5px] font-semibold uppercase tracking-[0.16em] text-sky-700">
+                <span className="h-1.5 w-1.5 rounded-full bg-sky-500" aria-hidden="true" />
                 Interactive Simulator
               </p>
               <h2
                 id="simulator-heading"
-                className="mt-2 text-balance text-3xl font-semibold tracking-[-0.04em] text-[#111111] sm:text-4xl"
+                className="mt-4 text-balance text-3xl font-semibold tracking-[-0.04em] text-[#0b1220] sm:text-4xl"
               >
                 Evaluate a transaction in the live workbench.
               </h2>
-              <p className="mt-3 text-sm leading-6 text-[#52525b] sm:text-base">
-                Compose an <code className="font-mono text-[#111111]">EvaluateRequest</code> or
+              <p className="mt-4 text-pretty text-sm leading-6 text-slate-600 sm:text-base sm:leading-7">
+                Compose an <code className="font-mono text-[#0b1220]">EvaluateRequest</code> or
                 paste a base64-encoded legacy Solana transaction. The Go gateway forwards it to the
                 Rust risk engine and returns a deterministic{' '}
-                <code className="font-mono text-[#111111]">RiskReport</code> — live, never mocked.
+                <code className="font-mono text-[#0b1220]">RiskReport</code> — live, never mocked.
               </p>
             </div>
 
-            <div className="mt-8 overflow-hidden rounded-2xl border border-[#e4e4e7] bg-white shadow-[0_24px_70px_rgba(17,17,17,0.08)] sm:mt-10">
-              <div className="flex items-center justify-between gap-3 border-b border-[#e4e4e7] bg-[#fafafa] px-3 py-2.5 sm:px-4">
+            <div className="mt-8 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_32px_90px_-32px_rgba(15,23,42,0.28)] ring-1 ring-slate-900/[0.03] sm:mt-12">
+              <div
+                className="h-1 bg-gradient-to-r from-sky-400 via-cyan-300 to-indigo-400"
+                aria-hidden="true"
+              />
+              <div className="flex items-center justify-between gap-3 border-b border-slate-200 bg-slate-50/80 px-3 py-2.5 sm:px-4">
                 <div className="flex min-w-0 items-center gap-2.5">
                   <span className="flex shrink-0 items-center gap-1.5" aria-hidden="true">
-                    <span className="h-2.5 w-2.5 rounded-full border border-[#d4d4d8] bg-white" />
-                    <span className="h-2.5 w-2.5 rounded-full border border-[#d4d4d8] bg-white" />
-                    <span className="h-2.5 w-2.5 rounded-full border border-[#d4d4d8] bg-white" />
+                    <span className="h-2.5 w-2.5 rounded-full bg-rose-300/80" />
+                    <span className="h-2.5 w-2.5 rounded-full bg-amber-300/80" />
+                    <span className="h-2.5 w-2.5 rounded-full bg-emerald-300/80" />
                   </span>
-                  <span className="truncate font-mono text-[11px] text-[#52525b]">
+                  <span className="truncate font-mono text-[11px] text-slate-500">
                     solguard-console
                   </span>
                 </div>
-                <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#e4e4e7] bg-white px-2.5 py-1 text-[10px] font-medium leading-none text-[#52525b]">
+                <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[10px] font-medium leading-none text-slate-600 shadow-sm">
                   <span
                     className={`h-1.5 w-1.5 rounded-full ${workbenchPillClass}`}
                     aria-hidden="true"
@@ -191,17 +203,17 @@ export function Console() {
                 </span>
               </div>
 
-              <div className="flex flex-col gap-2.5 border-b border-[#e4e4e7] bg-white px-3 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-4">
-                <p className="min-w-0 text-[11px] leading-5 text-[#52525b]">
+              <div className="flex flex-col gap-2.5 border-b border-slate-200 bg-white px-3 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-4">
+                <p className="min-w-0 text-[11px] leading-5 text-slate-500">
                   Requests are sent through{' '}
-                  <code className="font-mono text-[#111111]">@solguard/sdk</code> to{' '}
-                  <code className="font-mono text-[#111111]">POST /v1/simulate</code> or{' '}
-                  <code className="font-mono text-[#111111]">POST /v1/decode-evaluate</code>.
+                  <code className="font-mono text-[#0b1220]">@solguard/sdk</code> to{' '}
+                  <code className="font-mono text-[#0b1220]">POST /v1/simulate</code> or{' '}
+                  <code className="font-mono text-[#0b1220]">POST /v1/decode-evaluate</code>.
                 </p>
                 <div className="flex min-w-0 items-center gap-2">
                   <label
                     htmlFor="api-key"
-                    className="shrink-0 text-[10px] font-semibold uppercase tracking-[0.12em] text-[#52525b]"
+                    className="shrink-0 text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500"
                   >
                     X-API-Key
                   </label>
@@ -216,7 +228,7 @@ export function Console() {
                     autoCorrect="off"
                     placeholder="Optional · memory only"
                     aria-describedby="api-key-hint"
-                    className="h-8 min-w-0 flex-1 rounded-lg border border-[#e4e4e7] bg-white px-2.5 font-mono text-[11px] text-[#111111] placeholder:text-[#a1a1aa] transition-colors duration-150 focus:border-[#111111] focus:outline-none focus:ring-2 focus:ring-[#111111]/10 sm:w-56 sm:flex-none"
+                    className="h-8 min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 font-mono text-[11px] text-[#0b1220] placeholder:text-slate-400 transition-colors duration-150 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500/15 sm:w-56 sm:flex-none"
                   />
                   <p id="api-key-hint" className="sr-only">
                     Optional. Sent only on POST /v1/simulate and POST /v1/decode-evaluate; never
@@ -225,7 +237,7 @@ export function Console() {
                 </div>
               </div>
 
-              <div className="grid gap-4 bg-[#fafafa] p-3 sm:p-4 lg:grid-cols-[minmax(0,1.02fr)_minmax(0,0.98fr)] lg:items-stretch">
+              <div className="grid gap-4 bg-slate-50/70 p-3 sm:p-4 lg:grid-cols-[minmax(0,1.02fr)_minmax(0,0.98fr)] lg:items-stretch">
                 <Playground
                   mode={mode}
                   onModeChange={handleModeChange}

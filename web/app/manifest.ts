@@ -8,8 +8,8 @@ export default function manifest(): MetadataRoute.Manifest {
       'Simulate every Solana transaction before you sign. Decode v0 and legacy wire transactions with LUT resolution, RPC SOL and SPL balance diffs, and 8 deterministic risk rules.',
     start_url: '/',
     display: 'standalone',
-    background_color: '#fafafa',
-    theme_color: '#111111',
+    background_color: '#f8fafc',
+    theme_color: '#070b16',
     icons: [
       {
         src: '/icon.svg',
