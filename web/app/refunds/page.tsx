@@ -8,25 +8,21 @@ export const metadata: Metadata = {
 
 export default function Refunds() {
   return (
-    <main
-      aria-label="Refund &amp; Cancellation Policy"
-      className="mx-auto w-full max-w-[720px] px-6 py-12"
-    >
+    <main className="mx-auto w-full max-w-[720px] px-6 py-12">
       <a href="#main-content" className="sg-skip-link">
         Skip to content
       </a>
       <nav
         aria-label="Breadcrumb"
-        className="mb-4 flex items-center gap-1 text-[11px] text-[#52525b]/70"
+        className="mb-6 flex items-center gap-1 text-[11px] text-[#52525b]/70"
       >
-        <a
-          href="/"
-          className="rounded transition-colors hover:text-[#111111] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111111]/20"
-        >
+        <a href="/" className="sg-text-xs hover:text-[#111111]">
           Home
         </a>
-        <span className="mx-0.5">›</span>
-        <span aria-current="page">Refund &amp; Cancellation Policy</span>
+        <span className="mx-0.5 text-[#94a3b8]">›</span>
+        <span aria-current="page" className="sg-text-sm text-[#111111] font-medium">
+          Refund &amp; Cancellation Policy
+        </span>
       </nav>
       <h1 id="main-content" className="sg-text-2xl sg-font-bold mb-4">
         Refund &amp; Cancellation Policy
@@ -56,7 +52,7 @@ export default function Refunds() {
         <p className="sg-text-sm sg-text-[#334155] leading-7 mb-4">
           No real charges are processed in test mode, so there is nothing to refund. If live-mode
           billing is enabled in the future, refund requests will be reviewed case by case. Contact:
-          <a href="/contact" className="text-[#111111] underline hover:text-[#111111]">
+          <a href="/contact" className="text-[#0ea5e9] underline hover:text-[#0284c7]">
             support@solguard-web.vercel.app
           </a>
           .
@@ -67,7 +63,7 @@ export default function Refunds() {
         <h2 className="sg-text-lg sg-font-bold mb-2">4. Contact</h2>
         <p className="sg-text-sm sg-text-[#334155] leading-7 mb-4">
           Billing questions:
-          <a href="/contact" className="text-[#111111] underline hover:text-[#111111]">
+          <a href="/contact" className="text-[#0ea5e9] underline hover:text-[#0284c7]">
             support@solguard-web.vercel.app
           </a>
           .

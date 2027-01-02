@@ -10,7 +10,7 @@ export function Footer() {
           <div className="sg-footer-brand">
             <a href="/" className="sg-navbar-brand-link">
               <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-                <rect width="32" height="32" rx="7" fill="#111111" />
+                <rect width="32" height="32" rx="7" fill="#0f172a" />
                 <path
                   d="M16 5.5l8.25 3.3v5.5c0 4.9-3.1 8.35-8.25 10.95-5.15-2.6-8.25-6.05-8.25-10.95v-5.5L16 5.5z"
                   fill="none"
@@ -43,7 +43,7 @@ export function Footer() {
                   <a href="/">Dashboard</a>
                 </li>
                 <li>
-                  <a href="/simulator">Transaction Simulator</a>
+                  <a href="/simulator">Simulator</a>
                 </li>
                 <li>
                   <a href="/docs">Documentation</a>

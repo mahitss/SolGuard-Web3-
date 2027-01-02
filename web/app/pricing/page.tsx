@@ -57,7 +57,7 @@ export default function PricingPage() {
             ].map((plan) => (
               <div
                 key={plan.name}
-                className={`sg-card sg-relative ${plan.popular ? 'sg-shadow-xl sg-ring-1 sg-ring-[#111111]/10' : ''}`}
+                className={`sg-card ${plan.popular ? 'sg-shadow-xl sg-ring-1 sg-ring-[#111111]/10' : ''}`}
               >
                 {plan.popular && (
                   <div className="sg-absolute sg-top-0 sg-left-1/2 sg--sg-translate-x-[-50%] sg-py-1 sg-px-3 sg-rounded-full sg-bg-[#111111] sg-text-white sg-text-xs sg-font-semibold">
@@ -72,7 +72,7 @@ export default function PricingPage() {
                 <p className="sg-text-sm text-[#52525b] mb-6">{plan.desc}</p>
                 <ul className="sg-space-y-3 mb-6">
                   {plan.features.map((f, i) => (
-                    <li key={i} className="sg-flex sg-items-start sg-gap-2">
+                    <li key={i} className="sg-flex items-start gap-2">
                       <span style={{ color: '#0ea5e9' }}>&checkmark;</span>
                       <span className="sg-text-sm text-[#334155]">{f}</span>
                     </li>

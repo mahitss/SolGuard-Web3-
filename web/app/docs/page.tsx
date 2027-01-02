@@ -68,7 +68,7 @@ export default function DocsPage() {
                   `npm install @solguard/sdk`
                 </pre>
                 <pre className="sg-text-xs text-[#52525b] sg-bg-[#f1f5f9] sg-p-4 sg-rounded-md sg-overflow-x-auto">
-                  {"import { SolGuardClient } from '@solguard/sdk';"}
+                  {'import { SolGuardClient } from "@solguard/sdk";'}
                 </pre>
               </div>
             </div>

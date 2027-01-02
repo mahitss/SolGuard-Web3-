@@ -1,19 +1,18 @@
 import type { Metadata } from 'next';
 
 export const metadata: Metadata = {
-  title: 'Transaction Simulator — SolGuard',
-  description: 'Decode and simulate Solana transactions before signing.',
+  title: 'Console — SolGuard',
+  description: 'Simulate Solana transactions before signing.',
 };
 
-export default function SimulatorPage() {
+export default function Home() {
   return (
     <main className="min-h-screen bg-[#fafafa] text-[#111111]">
-      <section className="sg-section">
+      <section className="sg-section-lg">
         <div className="sg-container">
-          <h1 className="sg-text-3xl sg-font-bold mb-8">Transaction Simulator</h1>
-          <div className="sg-card sg-shadow-lg sg-w-full sg-max-w-4xl sg-mx-auto">
-            <div className="sg-flex sg-items-center sg-gap-2 mb-6">
-              <div className="w-8 h-8 rounded-full bg-[#111111] sg-flex sg-items-center sg-justify-center text-white text-xs font-bold">
+          <div className="sg-card sg-shadow-xl sg-w-full sg-max-w-4xl sg-mx-auto">
+            <div className="sg-flex sg-items-center sg-justify-between mb-6">
+              <div className="w-10 h-10 rounded-lg bg-[#111111] sg-flex sg-items-center sg-justify-center text-white text-xs font-bold">
                 S
               </div>
               <span className="sg-font-semibold text-[#111111]">Transaction Console</span>
