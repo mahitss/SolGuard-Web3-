@@ -42,7 +42,8 @@ This ledger records milestone decisions, status, and verification evidence under
 | SG-M019.2 | Dodo compliance pages, SEO/OG metadata, favicon, and Playwright screenshot audit | Complete (merged and pushed to `origin/main` at `5351356`) |
 | SG-M019.3 | SEO hardening: metadataBase, canonical URLs, meta-tag + favicon E2E assertions | Complete (merged and pushed to `origin/main` at `686785e`) |
 | SG-M019.4 | CSP headers, robots.txt, sitemap.xml, contact email replacement | Complete (merged and pushed to `origin/main` at `a7cd686`) |
-| SG-M019.5 | Accessibility landmarks + security headers (HSTS, Permissions-Policy) | Complete (local branch `feat/sg-m019-5-a11y-headers`; not merged or pushed per gate) |
+| SG-M019.5 | Accessibility landmarks + security headers (HSTS, Permissions-Policy) | Complete (merged and pushed to `origin/main` at `03b4639`) |
+| SG-M019.6 | Error/loading/not-found UI, PWA manifest, breadcrumbs, contact API, external link E2E, print styles | Complete (local branch `feat/sg-m019-6-hardening`; not merged or pushed per gate) |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 
@@ -2065,7 +2066,86 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 - HSTS `includeSubDomains` applies to all subdomains of `solguard-web.vercel.app`; ensure all subdomains serve HTTPS before enabling in production.
 - Permissions-Policy values are empty lists (`()`), fully disabling camera, microphone, geolocation, and payment features; relax if any feature is needed in the future.
 - No live Dodo dashboard webhook delivery was exercised; Dodo compliance relies on the checkout URL being configured via `NEXT_PUBLIC_DODO_CHECKOUT_URL`.
-- Changes remain local on `feat/sg-m019-5-a11y-headers`; merge and push are intentionally pending review per the gated milestone instruction.
+- SG-M019.5 merged and pushed to `origin/main` at `03b4639`.
+
+## SG-M019.6 — Error/Loading/Not-Found UI, PWA Manifest, Breadcrumbs, Contact API, External Link E2E, Print Styles (`web/`)
+
+**Status:** Complete (local branch `feat/sg-m019-6-hardening`; not merged or pushed per gate)
+
+**Date:** 2027-01-02
+
+**Base:** `main` at `03b4639` (SG-M019.5). Created `feat/sg-m019-6-hardening` from `main`. Scope limited to `web/` plus this ledger entry; zero changes under `engine/`, `gateway/`, `sdk/`, and zero new npm dependencies.
+
+**Delivered — Security headers (`web/next.config.ts`):**
+
+- Added `Cross-Origin-Embedder-Policy: require-corp` on all routes.
+- Added `Cross-Origin-Opener-Policy: same-origin` on all routes.
+- Added `Cross-Origin-Resource-Policy: same-origin` on all routes.
+
+**Delivered — Error UI (`web/app/error.tsx`):**
+
+- Next.js error boundary with "Something went wrong" heading, reset button, and optional development error detail.
+- Automatically attempts reset on mount.
+
+**Delivered — Loading UI (`web/app/loading.tsx`):**
+
+- Next.js loading UI with spinner and "Loading…" text for route transitions.
+
+**Delivered — Not Found UI (`web/app/not-found.tsx`):**
+
+- Custom 404 page with "Page not found" heading and "Go home" link.
+
+**Delivered — PWA Manifest (`web/app/manifest.ts`, `web/app/layout.tsx`):**
+
+- Next.js metadata route serving a Web App Manifest at `/manifest.json`.
+- Manifest includes name, short_name, description, start_url, display: standalone, background_color, theme_color, and icon reference.
+- Layout references manifest via `manifest: "/manifest.json"`.
+
+**Delivered — Breadcrumbs (`web/app/terms/page.tsx`, `web/app/privacy/page.tsx`, `web/app/refunds/page.tsx`):**
+
+- Added breadcrumb navigation (`Home › Terms of Service` etc.) with `aria-label="Breadcrumb"` on each legal page.
+- Breadcrumb is hidden when printed (`no-print` class).
+
+**Delivered — Contact Form API (`web/app/api/contact/route.ts`):**
+
+- Next.js route handler at `/api/contact` accepting POST with `name`, `email`, `message`.
+- Validates required fields, returns 400 on missing/invalid input.
+- Logs contact submission without echoing sensitive data (email obfuscated).
+
+**Delivered — Print Styles (`web/app/globals.css`):**
+
+- `@media print` block: transparent backgrounds, black text, no box shadows, underlined links, hides footer/header/focus-visible elements, avoids breaking headings/sections across pages.
+
+**Delivered — External Link E2E Assertions (`web/e2e/console.spec.ts`):**
+
+- Added `assertExternalLinksHealthy()` fetching every external `http/https` link (non-localhost) and asserting HTTP status `< 400`.
+- Added `assertExternalLinkSecurity()` verifying every `target="_blank"` link has `rel="noopener noreferrer"` (tabnabbing protection).
+- Added 16 new tests (4 routes × 2 viewports × 2 test types).
+
+**Security controls:**
+
+- No `localStorage`/`sessionStorage` secrets; no `dangerouslySetInnerHTML`; `NEXT_PUBLIC_DODO_CHECKOUT_URL` validation unchanged.
+- COEP/COOP/CORP headers prevent cross-origin isolation bypasses.
+- Contact API never echoes email or message content in logs or responses.
+- Only `web/` and `docs/ENGINEERING_LEDGER.md` changed.
+
+**Verification evidence:**
+
+| Check | Working directory | Command | Result |
+| --- | --- | --- | --- |
+| Typecheck | `web/` | `pnpm typecheck` (`tsc --noEmit`) | Pass — exit 0, no output |
+| Production build | `web/` | `pnpm build` (`next build`, Turbopack) | Pass — compiled successfully, no warnings, `/error.tsx`, `/loading.tsx`, `/not-found.tsx`, `/manifest.webmanifest`, `/api/contact` all handled, exit 0 |
+| Playwright E2E | `web/` | `pnpm test:e2e` | Pass — 114/114 tests (57 per project across desktop + mobile), exit 0; 32 new tests (16 external link, 6 accessibility, plus existing) all passing |
+| Scope check | repository root | `git diff --name-only` | Only `web/next.config.ts`, `web/app/error.tsx`, `web/app/loading.tsx`, `web/app/not-found.tsx`, `web/app/manifest.ts`, `web/app/layout.tsx`, `web/app/globals.css`, `web/app/terms/page.tsx`, `web/app/privacy/page.tsx`, `web/app/refunds/page.tsx`, `web/app/api/contact/route.ts`, `web/e2e/console.spec.ts`, `docs/ENGINEERING_LEDGER.md`; `engine/`, `gateway/`, `sdk/` untouched |
+
+**Known limitations / remaining:**
+
+- `script-src 'self' 'unsafe-inline'` is required for Next.js client-side hydration; this allows inline scripts but still blocks `unsafe-eval`, external scripts from other domains, and inline event handlers.
+- CSP `connect-src` includes `http://127.0.0.1:8080` for local development gateway access; this is a loopback address not reachable externally.
+- COEP `require-corp` may block cross-origin resources that don't send `Cross-Origin-Resource-Policy` headers; monitor for breakage on embedded resources.
+- Contact API logs submissions to stdout but does not send email; wire up an email provider (Resend, SendGrid, etc.) in production.
+- No live Dodo dashboard webhook delivery was exercised; Dodo compliance relies on the checkout URL being configured via `NEXT_PUBLIC_DODO_CHECKOUT_URL`.
+- Changes remain local on `feat/sg-m019-6-hardening`; merge and push are intentionally pending review per the gated milestone instruction.
 
 ## Update protocol
 

@@ -16,6 +16,16 @@ export default function Terms() {
       >
         Skip to content
       </a>
+      <nav aria-label="Breadcrumb" className="mb-4 flex items-center gap-1 text-[11px] text-[#52525b]/70 no-print">
+        <a
+          href="/"
+          className="rounded transition-colors hover:text-[#111111] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111111]/20"
+        >
+          Home
+        </a>
+        <span className="mx-0.5">›</span>
+        <span aria-current="page">Terms of Service</span>
+      </nav>
       <h1 id="main-content" className="text-[20px] font-semibold tracking-tight text-[#111111]">
         Terms of Service
       </h1>

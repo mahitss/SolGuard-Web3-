@@ -26,6 +26,7 @@ export const metadata: Metadata = {
     images: ["/icon.svg"],
   },
   icons: [{ url: "/icon.svg" }],
+  manifest: "/manifest.json",
 };
 
 export default function RootLayout({

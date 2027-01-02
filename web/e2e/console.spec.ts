@@ -1091,3 +1091,80 @@ for (const route of ACCESSIBILITY_ROUTES) {
     await assertAccessibility(page, route);
   });
 }
+
+/**
+ * Asserts that every external link (http/https, not localhost) returns a
+ * successful status code, so no broken external links ship to production.
+ */
+async function assertExternalLinksHealthy(page: Page, route: string): Promise<void> {
+  await installGatewayRoutes(page);
+  await page.goto(route);
+
+  const hrefs = await page.locator("a[href]").evaluateAll((els) =>
+    els
+      .map((el) => el.getAttribute("href"))
+      .filter((h): h is string => Boolean(h)),
+  );
+
+  const externalUrls = new Set<string>();
+  for (const href of hrefs) {
+    let url: URL;
+    try {
+      url = new URL(href, "http://127.0.0.1:3100");
+    } catch {
+      continue;
+    }
+    if (
+      (url.protocol === "http:" || url.protocol === "https:") &&
+      url.hostname !== "127.0.0.1" &&
+      url.hostname !== "localhost"
+    ) {
+      externalUrls.add(url.toString());
+    }
+  }
+
+  for (const url of externalUrls) {
+    const res = await page.request.fetch(url);
+    expect(res.status()).toBeLessThan(400);
+  }
+}
+
+/**
+ * Asserts that every link with target="_blank" also has
+ * rel="noopener noreferrer" to prevent tabnabbing.
+ */
+async function assertExternalLinkSecurity(page: Page, route: string): Promise<void> {
+  await installGatewayRoutes(page);
+  await page.goto(route);
+
+  const blankLinks = page.locator('a[target="_blank"]');
+  const count = await blankLinks.count();
+  for (let i = 0; i < count; i++) {
+    await expect(blankLinks.nth(i)).toHaveAttribute("rel", /noopener/);
+    await expect(blankLinks.nth(i)).toHaveAttribute("rel", /noreferrer/);
+  }
+}
+
+const LINK_AUDIT_ROUTES = ["/", "/terms", "/privacy", "/refunds"];
+
+for (const route of LINK_AUDIT_ROUTES) {
+  test(`${route} — external links healthy (desktop 1440x900)`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await assertExternalLinksHealthy(page, route);
+  });
+
+  test(`${route} — external links healthy (mobile 375x812)`, async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await assertExternalLinksHealthy(page, route);
+  });
+
+  test(`${route} — external link security (desktop 1440x900)`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await assertExternalLinkSecurity(page, route);
+  });
+
+  test(`${route} — external link security (mobile 375x812)`, async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await assertExternalLinkSecurity(page, route);
+  });
+}
