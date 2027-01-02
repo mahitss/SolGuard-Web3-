@@ -12,7 +12,7 @@ type LayoutProps = {
 
 export function Layout({ children, ariaLabel, showNavbar = true, showFooter = true }: LayoutProps) {
   return (
-    <div className="flex min-h-screen flex-col bg-[#f8fafc] text-[#0b1220]">
+    <div className="flex min-h-dvh flex-col bg-[#f8fafc] text-[#0b1220]">
       <a href="#main-content" className="sg-skip-link">
         Skip to content
       </a>

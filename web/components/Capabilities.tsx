@@ -125,7 +125,7 @@ export function Capabilities() {
     <section
       id="capabilities"
       aria-labelledby="capabilities-heading"
-      className="scroll-mt-24 border-b border-slate-200/80 bg-white py-20 sm:py-28"
+      className="scroll-mt-28 border-b border-slate-200/80 bg-white py-16 sm:scroll-mt-20 sm:py-28"
     >
       <div className="mx-auto w-full max-w-[1200px] px-4 sm:px-6">
         <div className="mx-auto max-w-2xl text-center">

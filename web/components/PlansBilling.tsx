@@ -115,7 +115,7 @@ export function PlansBilling({ apiKey = '' }: PlansBillingProps) {
       id="pricing"
       aria-labelledby="plans-billing-heading"
       data-testid="plans-billing"
-      className="scroll-mt-24 border-b border-slate-200/80 bg-white py-20 sm:scroll-mt-20 sm:py-28"
+      className="scroll-mt-28 border-b border-slate-200/80 bg-white py-16 sm:scroll-mt-20 sm:py-28"
     >
       <div className="mx-auto w-full max-w-[1040px] px-4 sm:px-6">
         <div className="mx-auto max-w-2xl text-center">
@@ -192,7 +192,7 @@ export function PlansBilling({ apiKey = '' }: PlansBillingProps) {
                   href={checkoutUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex h-10 w-full items-center justify-center rounded-xl bg-white px-4 text-[13px] font-semibold text-[#070b16] transition-colors duration-150 hover:bg-sky-100"
+                  className="inline-flex h-11 w-full items-center justify-center rounded-xl bg-white px-4 text-[13px] font-semibold text-[#070b16] transition-colors duration-150 hover:bg-sky-100 sm:h-10"
                 >
                   Continue to Test-Mode Checkout
                 </a>
@@ -201,7 +201,7 @@ export function PlansBilling({ apiKey = '' }: PlansBillingProps) {
                   type="button"
                   disabled
                   aria-describedby={guidanceId}
-                  className="inline-flex h-10 w-full cursor-not-allowed items-center justify-center rounded-xl border border-white/10 bg-white/5 px-4 text-[13px] font-medium text-slate-400"
+                  className="inline-flex h-11 w-full cursor-not-allowed items-center justify-center rounded-xl border border-white/10 bg-white/5 px-4 text-[13px] font-medium text-slate-400 sm:h-10"
                 >
                   Upgrade to Pro (Test Mode)
                 </button>
@@ -256,13 +256,13 @@ export function PlansBilling({ apiKey = '' }: PlansBillingProps) {
                   autoCorrect="off"
                   spellCheck={false}
                   placeholder="acct_..."
-                  className="h-9 min-w-0 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs text-[#0b1220] placeholder:text-slate-400 transition-colors duration-150 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500/15 md:w-56"
+                  className="h-11 min-w-0 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-base text-[#0b1220] placeholder:text-slate-400 transition-colors duration-150 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500/15 sm:h-9 sm:text-xs md:w-56"
                 />
               </div>
               <button
                 type="submit"
                 disabled={lookupLoading}
-                className="inline-flex h-9 shrink-0 items-center justify-center rounded-lg bg-[#0b1220] px-4 text-xs font-semibold text-white transition-colors duration-150 hover:bg-[#1b2b4d] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400"
+                className="inline-flex h-11 shrink-0 items-center justify-center rounded-lg bg-[#0b1220] px-4 text-xs font-semibold text-white transition-colors duration-150 hover:bg-[#1b2b4d] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 sm:h-9"
               >
                 {lookupLoading ? 'Checking...' : 'Check Plan Status'}
               </button>

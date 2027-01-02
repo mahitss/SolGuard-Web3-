@@ -50,7 +50,7 @@ export function Hero() {
             Solana pre-execution firewall · v0.2.0
           </div>
 
-          <h1 className="mx-auto mt-6 max-w-3xl text-balance text-[40px] font-semibold leading-[1.03] tracking-[-0.045em] text-white sm:text-[56px] lg:mx-0 lg:text-[64px]">
+          <h1 className="mx-auto mt-6 max-w-3xl text-balance text-[36px] font-semibold leading-[1.05] tracking-[-0.045em] text-white min-[400px]:text-[40px] sm:text-[56px] lg:mx-0 lg:text-[64px]">
             Simulate every Solana transaction{' '}
             <span className="sg-text-gradient">before you sign.</span>
           </h1>
