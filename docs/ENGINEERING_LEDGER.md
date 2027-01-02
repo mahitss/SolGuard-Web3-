@@ -44,7 +44,8 @@ This ledger records milestone decisions, status, and verification evidence under
 | SG-M019.4 | CSP headers, robots.txt, sitemap.xml, contact email replacement | Complete (merged and pushed to `origin/main` at `a7cd686`) |
 | SG-M019.5 | Accessibility landmarks + security headers (HSTS, Permissions-Policy) | Complete (merged and pushed to `origin/main` at `03b4639`) |
 | SG-M019.6 | Error/loading/not-found UI, PWA manifest, breadcrumbs, contact API, external link E2E, print styles | Complete (merged and pushed to `origin/main` at `c8404ee`) |
-| SG-M019.7 | PNG favicon fallback, contact API hardening, color contrast E2E tests | Complete (local branch `feat/sg-m019-7-final-fixes`; not merged or pushed per gate) |
+| SG-M019.7 | PNG favicon fallback, contact API hardening, color contrast E2E tests | Complete (merged and pushed to `origin/main` at `24f15ce`) |
+| SG-M019.8 | Contact form UI, contact page, error/loading/not-found E2E, manifest E2E, breadcrumb E2E | Complete (local branch `feat/sg-m019-8-final-polish`; not merged or pushed per gate) |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 
@@ -2201,7 +2202,76 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 - Contact API rate limiter is in-memory and resets on restart; not shared across replicas.
 - No live Dodo dashboard webhook delivery was exercised; Dodo compliance relies on the checkout URL being configured via `NEXT_PUBLIC_DODO_CHECKOUT_URL`.
 - Email provider (Resend/SendGrid) not configured; contact submissions are logged to stdout in local development.
-- Changes remain local on `feat/sg-m019-7-final-fixes`; merge and push are intentionally pending review per the gated milestone instruction.
+- SG-M019.7 merged and pushed to `origin/main` at `24f15ce`.
+
+## SG-M019.8 — Contact Form UI, Contact Page, Error/Loading/Not-Found E2E, Manifest E2E, Breadcrumb E2E (`web/`)
+
+**Status:** Complete (local branch `feat/sg-m019-8-final-polish`; not merged or pushed per gate)
+
+**Date:** 2027-01-02
+
+**Base:** `main` at `24f15ce` (SG-M019.7). Created `feat/sg-m019-8-final-polish` from `main`. Scope limited to `web/` plus this ledger entry; zero changes under `engine/`, `gateway/`, `sdk/`, and zero new npm dependencies.
+
+**Delivered — Contact Form component (`web/components/ContactForm.tsx`):**
+
+- React contact form with name, email, and message fields.
+- Client-side validation (required fields, min/max lengths).
+- Submits to `/api/contact` with loading state, success/error states.
+- Rate limiting respected (429 handling via API response).
+
+**Delivered — Contact page (`web/app/contact/page.tsx`):**
+
+- New `/contact` route with breadcrumb navigation, heading, description, and ContactForm component.
+- Per-page `metadata` with title, description, and canonical URL.
+
+**Delivered — Contact link in Footer (`web/components/Footer.tsx`):**
+
+- Added "Contact" link to `FOOTER_LINKS` pointing to `/contact`.
+
+**Delivered — Error/Loading/Not-Found E2E tests (`web/e2e/console.spec.ts`):**
+
+- `assertNotFound()` verifies `/nonexistent` renders "Page not found" heading and "Go home" link.
+- 2 tests (desktop + mobile).
+
+**Delivered — Manifest E2E tests (`web/e2e/console.spec.ts`):**
+
+- `assertManifest()` verifies `/manifest.webmanifest` returns HTTP 200, valid JSON with `name`, `start_url`, `display`, and `icons`.
+- Accepts both `application/json` and `application/manifest+json` content types.
+- 2 tests (desktop + mobile).
+
+**Delivered — Breadcrumb E2E tests (`web/e2e/console.spec.ts`):**
+
+- `assertBreadcrumbs()` verifies `<nav aria-label="Breadcrumb">` renders with Home link and current page marked with `aria-current="page"`.
+- Route-to-label mapping for `/terms`, `/privacy`, `/refunds`.
+- 6 tests (3 routes × 2 viewports).
+
+**Delivered — Contact Form E2E tests (`web/e2e/console.spec.ts`):**
+
+- `assertContactForm()` verifies `/contact` renders form fields, submits successfully, and shows success state.
+- 2 tests (desktop + mobile).
+
+**Security controls:**
+
+- No `localStorage`/`sessionStorage` secrets; no `dangerouslySetInnerHTML`; `NEXT_PUBLIC_DODO_CHECKOUT_URL` validation unchanged.
+- Contact form never echoes sensitive data; API rate limiting prevents abuse.
+- Only `web/` and `docs/ENGINEERING_LEDGER.md` changed.
+
+**Verification evidence:**
+
+| Check | Working directory | Command | Result |
+| --- | --- | --- | --- |
+| Typecheck | `web/` | `pnpm typecheck` (`tsc --noEmit`) | Pass — exit 0, no output |
+| Production build | `web/` | `pnpm build` (`next build`, Turbopack) | Pass — compiled successfully, no warnings, `/contact` prerendered static, exit 0 |
+| Playwright E2E | `web/` | `pnpm test:e2e` | Pass — 154/154 tests (77 per project across desktop + mobile), exit 0; 24 new tests all passing |
+| Scope check | repository root | `git diff --name-only` | Only `web/components/ContactForm.tsx`, `web/components/Footer.tsx`, `web/app/contact/page.tsx`, `web/e2e/console.spec.ts`, `docs/ENGINEERING_LEDGER.md`; `engine/`, `gateway/`, `sdk/` untouched |
+
+**Known limitations / remaining:**
+
+- `script-src 'self' 'unsafe-inline'` is required for Next.js client-side hydration; this allows inline scripts but still blocks `unsafe-eval`, external scripts from other domains, and inline event handlers.
+- Contact API rate limiter is in-memory and resets on restart; not shared across replicas.
+- Contact API email provider (Resend/SendGrid) not configured; submissions are logged to stdout in local development.
+- No live Dodo dashboard webhook delivery was exercised; Dodo compliance relies on the checkout URL being configured via `NEXT_PUBLIC_DODO_CHECKOUT_URL`.
+- Changes remain local on `feat/sg-m019-8-final-polish`; merge and push are intentionally pending review per the gated milestone instruction.
 
 ## Update protocol
 

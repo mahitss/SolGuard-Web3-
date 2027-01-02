@@ -1255,3 +1255,135 @@ for (const route of CONTRAST_ROUTES) {
     await assertColorContrast(page, route);
   });
 }
+
+/**
+ * Asserts the not-found page renders correctly.
+ */
+async function assertNotFound(page: Page): Promise<void> {
+  await installGatewayRoutes(page);
+  await page.goto("/nonexistent");
+
+  const heading = page.getByRole("heading", { name: "Page not found" });
+  await expect(heading).toBeVisible();
+
+  const homeLink = page.getByRole("link", { name: "Go home" });
+  await expect(homeLink).toHaveAttribute("href", "/");
+  await expect(homeLink).toBeVisible();
+}
+
+/**
+ * Asserts the manifest is served with valid JSON.
+ */
+async function assertManifest(page: Page): Promise<void> {
+  await installGatewayRoutes(page);
+  const res = await page.request.fetch("http://127.0.0.1:3100/manifest.webmanifest");
+  expect(res.status()).toBe(200);
+  const contentType = res.headers()["content-type"] ?? "";
+  expect(
+    contentType.includes("application/json") ||
+      contentType.includes("application/manifest+json"),
+  ).toBe(true);
+
+  const body = await res.json();
+  expect(body.name).toContain("SolGuard");
+  expect(body.start_url).toBe("/");
+  expect(body.display).toBe("standalone");
+  expect(Array.isArray(body.icons)).toBe(true);
+  expect(body.icons.length).toBeGreaterThan(0);
+}
+
+/**
+ * Asserts breadcrumb navigation renders on legal pages.
+ */
+async function assertBreadcrumbs(page: Page, route: string): Promise<void> {
+  await installGatewayRoutes(page);
+  await page.goto(route);
+
+  const breadcrumb = page.getByRole("navigation", { name: "Breadcrumb" });
+  await expect(breadcrumb).toBeVisible();
+
+  const homeLink = breadcrumb.getByRole("link", { name: "Home" });
+  await expect(homeLink).toHaveAttribute("href", "/");
+  await expect(homeLink).toBeVisible();
+
+  const routeLabels: Record<string, string> = {
+    "/terms": "Terms of Service",
+    "/privacy": "Privacy Policy",
+    "/refunds": "Refund & Cancellation Policy",
+  };
+  const expectedLabel = routeLabels[route] ?? route.slice(1);
+  const currentPage = breadcrumb.getByText(expectedLabel);
+  await expect(currentPage).toHaveAttribute("aria-current", "page");
+}
+
+/**
+ * Asserts the contact form renders and submits successfully.
+ */
+async function assertContactForm(page: Page): Promise<void> {
+  await installGatewayRoutes(page);
+  await page.goto("/contact");
+
+  const heading = page.getByRole("heading", { name: "Contact Us" });
+  await expect(heading).toBeVisible();
+
+  const nameInput = page.getByLabel("Name");
+  const emailInput = page.getByLabel("Email");
+  const messageInput = page.getByLabel("Message");
+  const submitButton = page.getByRole("button", { name: "Send message" });
+
+  await expect(nameInput).toBeVisible();
+  await expect(emailInput).toBeVisible();
+  await expect(messageInput).toBeVisible();
+  await expect(submitButton).toBeVisible();
+
+  await nameInput.fill("Test User");
+  await emailInput.fill("test@example.com");
+  await messageInput.fill("This is a test message from the E2E suite.");
+
+  await submitButton.click();
+
+  const successHeading = page.getByRole("heading", { name: "Message sent." });
+  await expect(successHeading).toBeVisible();
+}
+
+test("not-found page renders with Go home link", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await assertNotFound(page);
+});
+
+test("not-found page renders with Go home link (mobile)", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await assertNotFound(page);
+});
+
+test("manifest.webmanifest is served with valid JSON", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await assertManifest(page);
+});
+
+test("manifest.webmanifest is served with valid JSON (mobile)", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await assertManifest(page);
+});
+
+for (const route of ["/terms", "/privacy", "/refunds"]) {
+  test(`${route} — breadcrumb navigation (desktop 1440x900)`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await assertBreadcrumbs(page, route);
+  });
+
+  test(`${route} — breadcrumb navigation (mobile 375x812)`, async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await assertBreadcrumbs(page, route);
+  });
+}
+
+test("contact page renders form and submits successfully (desktop)", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await assertContactForm(page);
+});
+
+test("contact page renders form and submits successfully (mobile)", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await assertContactForm(page);
+});
