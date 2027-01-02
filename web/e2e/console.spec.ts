@@ -925,6 +925,8 @@ async function assertSecurityHeaders(page: Page, route: string): Promise<void> {
   expect(csp).toContain("style-src 'self'");
   expect(csp).toContain("frame-ancestors 'none'");
   expect(csp).toContain("object-src 'none'");
+  expect(csp).toContain("worker-src 'self'");
+  expect(csp).toContain("manifest-src 'self'");
 
   expect(res.headers()['x-content-type-options']).toBe('nosniff');
   expect(res.headers()['x-frame-options']).toBe('DENY');
@@ -1114,10 +1116,44 @@ async function assertManifest(page: Page): Promise<void> {
 
   const body = await res.json();
   expect(body.name).toContain('SolGuard');
+  expect(body.id).toBe('/');
   expect(body.start_url).toBe('/');
+  expect(body.scope).toBe('/');
   expect(body.display).toBe('standalone');
+  expect(body.theme_color).toBe('#070b16');
   expect(Array.isArray(body.icons)).toBe(true);
   expect(body.icons.length).toBeGreaterThan(0);
+
+  const icons = body.icons as Array<{
+    src: string;
+    sizes?: string;
+    type?: string;
+    purpose?: string;
+  }>;
+  const requiredIcons = [
+    { src: '/icons/icon-192.png', sizes: '192x192', purpose: 'any' },
+    { src: '/icons/icon-512.png', sizes: '512x512', purpose: 'any' },
+    { src: '/icons/icon-maskable-192.png', sizes: '192x192', purpose: 'maskable' },
+    { src: '/icons/icon-maskable-512.png', sizes: '512x512', purpose: 'maskable' },
+  ];
+  for (const expected of requiredIcons) {
+    const icon = icons.find((entry) => entry.src === expected.src);
+    expect(icon, `manifest should list ${expected.src}`).toBeDefined();
+    expect(icon?.type).toBe('image/png');
+    expect(icon?.sizes).toBe(expected.sizes);
+    expect(icon?.purpose).toBe(expected.purpose);
+
+    const iconRes = await page.request.fetch(`http://127.0.0.1:3100${expected.src}`);
+    expect(iconRes.status()).toBe(200);
+    expect(iconRes.headers()['content-type']).toContain('image/png');
+    const png = await iconRes.body();
+    expect(png.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
+    const dimensions = `${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`;
+    expect(dimensions, `${expected.src} pixel dimensions`).toBe(expected.sizes);
+  }
+
+  expect(Array.isArray(body.shortcuts)).toBe(true);
+  expect(body.shortcuts.length).toBeGreaterThan(0);
 }
 
 /**
@@ -1200,6 +1236,117 @@ test('manifest.webmanifest is served with valid JSON', async ({ page }) => {
 test('manifest.webmanifest is served with valid JSON (mobile)', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await assertManifest(page);
+});
+
+test('Android/PWA metadata and mobile navigation are available', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await installGatewayRoutes(page);
+  await page.goto('/');
+
+  const viewport = await page.locator('meta[name="viewport"]').getAttribute('content');
+  expect(viewport).toContain('width=device-width');
+  expect(viewport).toContain('viewport-fit=cover');
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#070b16');
+  await expect(page.locator('meta[name="mobile-web-app-capable"]')).toHaveAttribute(
+    'content',
+    'yes'
+  );
+  await expect(page.locator('link[rel="manifest"]')).toHaveAttribute(
+    'href',
+    '/manifest.webmanifest'
+  );
+  await expect(page.locator('link[rel="apple-touch-icon"]')).toHaveAttribute(
+    'href',
+    '/icons/apple-touch-icon.png'
+  );
+  const touchRes = await page.request.fetch('http://127.0.0.1:3100/icons/apple-touch-icon.png');
+  expect(touchRes.status()).toBe(200);
+  expect(touchRes.headers()['content-type']).toContain('image/png');
+
+  // Console routes keep their section navigation reachable in the status bar.
+  const sectionNav = page.getByRole('navigation', { name: 'Section navigation' });
+  await expect(sectionNav).toBeVisible();
+  for (const label of ['Simulator', 'Capabilities', 'How It Works', 'Pricing']) {
+    await expect(sectionNav.getByRole('link', { name: label })).toBeVisible();
+  }
+
+  // Public pages expose primary routes on phones through the mobile menu.
+  await page.goto('/about');
+  await page.getByRole('button', { name: 'Open navigation menu' }).click();
+  const mobileNav = page.getByRole('navigation', { name: 'Mobile' });
+  await expect(mobileNav).toBeVisible();
+  for (const label of ['Simulator', 'Docs', 'Pricing', 'About']) {
+    await expect(mobileNav.getByRole('link', { name: label })).toBeVisible();
+  }
+  await expect(page.locator('#mobile-nav').getByRole('link', { name: 'Status' })).toBeVisible();
+  await expect(page.locator('#mobile-nav').getByRole('link', { name: 'Sign in' })).toBeVisible();
+
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth
+  );
+  expect(overflow).toBeLessThanOrEqual(0);
+
+  await page.keyboard.press('Escape');
+  await expect(mobileNav).toBeHidden();
+});
+
+test('service worker caches the offline shell and serves it when offline', async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await installGatewayRoutes(page);
+
+  const swRes = await page.request.fetch('http://127.0.0.1:3100/sw.js');
+  expect(swRes.status()).toBe(200);
+  expect(swRes.headers()['content-type']).toContain('javascript');
+  expect(swRes.headers()['cache-control']).toContain('no-cache');
+  expect(swRes.headers()['service-worker-allowed']).toBe('/');
+  const swBody = await swRes.text();
+  expect(swBody).toContain("const OFFLINE_URL = '/offline'");
+  expect(swBody).toContain("url.pathname.startsWith('/v1/')");
+  expect(swBody).toContain("request.method !== 'GET'");
+
+  const homeRes = await page.request.fetch('http://127.0.0.1:3100/');
+  expect(homeRes.headers()['content-security-policy']).toContain("worker-src 'self'");
+
+  await page.goto('/offline');
+  await expect(page.getByRole('heading', { name: /You.re offline/ })).toBeVisible();
+
+  const registration = await page.evaluate(async () => {
+    const reg = await navigator.serviceWorker.ready;
+    return { scope: reg.scope, scriptURL: reg.active?.scriptURL ?? '' };
+  });
+  expect(registration.scope).toBe('http://127.0.0.1:3100/');
+  expect(registration.scriptURL).toContain('/sw.js');
+
+  await expect
+    .poll(async () =>
+      page.evaluate(async () => {
+        const keys = await caches.keys();
+        for (const key of keys) {
+          const cache = await caches.open(key);
+          const requests = await cache.keys();
+          if (requests.some((request) => new URL(request.url).pathname === '/offline')) {
+            return true;
+          }
+        }
+        return false;
+      })
+    )
+    .toBe(true);
+  await expect
+    .poll(async () => page.evaluate(() => Boolean(navigator.serviceWorker.controller)))
+    .toBe(true);
+
+  await context.setOffline(true);
+  try {
+    await page.goto('/pricing');
+    await expect(page.getByRole('heading', { name: /You.re offline/ })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Try again' })).toBeVisible();
+  } finally {
+    await context.setOffline(false);
+  }
 });
 
 for (const route of ['/terms', '/privacy', '/refunds']) {

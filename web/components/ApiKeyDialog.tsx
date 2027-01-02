@@ -28,7 +28,7 @@ export function ApiKeyDialog({ open, apiKey, onApiKeyChange, onClose }: ApiKeyDi
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-[max(0.75rem,env(safe-area-inset-top))] sm:p-4">
       <div
         className="absolute inset-0 bg-[#070b16]/55 backdrop-blur-sm"
         aria-hidden="true"
@@ -39,7 +39,7 @@ export function ApiKeyDialog({ open, apiKey, onApiKeyChange, onClose }: ApiKeyDi
         aria-modal="true"
         aria-labelledby="api-key-dialog-title"
         aria-describedby="api-key-dialog-description"
-        className="relative w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_32px_90px_-24px_rgba(7,11,22,0.5)]"
+        className="relative max-h-[calc(100dvh-1.5rem)] w-full max-w-md overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-[0_32px_90px_-24px_rgba(7,11,22,0.5)]"
       >
         <div
           className="h-1 bg-gradient-to-r from-sky-400 via-cyan-300 to-indigo-400"
@@ -76,7 +76,7 @@ export function ApiKeyDialog({ open, apiKey, onApiKeyChange, onClose }: ApiKeyDi
               type="button"
               onClick={onClose}
               aria-label="Close API key dialog"
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition-colors duration-150 hover:bg-slate-50 hover:text-[#0b1220] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/30"
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition-colors duration-150 hover:bg-slate-50 hover:text-[#0b1220] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/30 sm:h-8 sm:w-8"
             >
               <svg viewBox="0 0 20 20" fill="none" className="h-3.5 w-3.5" aria-hidden="true">
                 <path
@@ -123,7 +123,7 @@ export function ApiKeyDialog({ open, apiKey, onApiKeyChange, onClose }: ApiKeyDi
               autoCapitalize="off"
               autoCorrect="off"
               placeholder="Enter gateway API key"
-              className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs text-[#0b1220] placeholder:text-slate-400 transition-colors duration-150 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500/15"
+              className="h-12 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-base text-[#0b1220] placeholder:text-slate-400 transition-colors duration-150 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500/15 sm:h-10 sm:text-xs"
             />
             <p className="text-[11px] leading-5 text-slate-500">
               Memory only for this tab. Clearing this field removes the key from subsequent
@@ -136,14 +136,14 @@ export function ApiKeyDialog({ open, apiKey, onApiKeyChange, onClose }: ApiKeyDi
               type="button"
               onClick={() => onApiKeyChange('')}
               disabled={apiKey.length === 0}
-              className="sg-btn sg-btn-secondary h-9 px-3 text-xs disabled:opacity-40"
+              className="sg-btn sg-btn-secondary h-11 px-4 text-xs disabled:opacity-40 sm:h-9 sm:px-3"
             >
               Clear key
             </button>
             <button
               type="button"
               onClick={onClose}
-              className="sg-btn sg-btn-primary h-9 px-4 text-xs"
+              className="sg-btn sg-btn-primary h-11 px-4 text-xs sm:h-9"
             >
               Done
             </button>

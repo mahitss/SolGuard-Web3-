@@ -1,3 +1,4 @@
+import { InstallAppButton } from './InstallAppButton';
 import { SiteLogo } from './SiteLogo';
 
 const FOOTER_GROUPS = [
@@ -32,7 +33,7 @@ const FOOTER_GROUPS = [
 export function Footer() {
   return (
     <footer className="border-t border-white/10 bg-[#070b16] text-slate-400">
-      <div className="mx-auto w-full max-w-[1200px] px-5 py-14 sm:px-8 sm:py-16">
+      <div className="mx-auto w-full max-w-[1200px] px-5 pb-[max(3.5rem,calc(env(safe-area-inset-bottom)+2rem))] pt-14 sm:px-8 sm:pt-16">
         <div className="grid gap-10 lg:grid-cols-[1.4fr_2fr] lg:gap-16">
           <div className="max-w-sm">
             <a href="/" className="inline-flex items-center gap-2.5" aria-label="SolGuard home">
@@ -45,24 +46,27 @@ export function Footer() {
               Pre-execution transaction security for Solana. Decode, enrich, and enforce
               deterministic verdicts before a wallet signs.
             </p>
-            <div className="mt-5 inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-[11px] font-medium text-slate-300">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
-              Zero-custody · Non-custodial by design
+            <div className="mt-5 flex flex-wrap items-center gap-2.5">
+              <div className="inline-flex min-h-9 items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-[11px] font-medium text-slate-300">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
+                Zero-custody · Non-custodial by design
+              </div>
+              <InstallAppButton />
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-8 sm:grid-cols-3">
+          <div className="grid grid-cols-2 gap-x-6 gap-y-8 sm:grid-cols-3 sm:gap-8">
             {FOOTER_GROUPS.map((group) => (
               <div key={group.heading}>
                 <h2 className="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500">
                   {group.heading}
                 </h2>
-                <ul className="mt-4 flex flex-col gap-2.5">
+                <ul className="mt-3 flex flex-col gap-1 sm:mt-4 sm:gap-2.5">
                   {group.links.map((link) => (
                     <li key={link.href}>
                       <a
                         href={link.href}
-                        className="text-[13px] text-slate-400 transition-colors hover:text-white"
+                        className="inline-flex min-h-10 items-center text-[13px] text-slate-400 transition-colors hover:text-white sm:min-h-0"
                       >
                         {link.label}
                       </a>
@@ -74,19 +78,31 @@ export function Footer() {
           </div>
         </div>
 
-        <div className="mt-12 flex flex-col gap-3 border-t border-white/10 pt-6 text-[12px] text-slate-500 sm:flex-row sm:items-center sm:justify-between">
+        <div className="mt-10 flex flex-col gap-2 border-t border-white/10 pt-5 text-[12px] text-slate-500 sm:mt-12 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:pt-6">
           <p>© {new Date().getFullYear()} SolGuard. All rights reserved.</p>
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-            <a href="/terms" className="transition-colors hover:text-slate-300">
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-0">
+            <a
+              href="/terms"
+              className="inline-flex min-h-10 items-center transition-colors hover:text-slate-300 sm:min-h-0"
+            >
               Terms
             </a>
-            <a href="/privacy" className="transition-colors hover:text-slate-300">
+            <a
+              href="/privacy"
+              className="inline-flex min-h-10 items-center transition-colors hover:text-slate-300 sm:min-h-0"
+            >
               Privacy
             </a>
-            <a href="/refunds" className="transition-colors hover:text-slate-300">
+            <a
+              href="/refunds"
+              className="inline-flex min-h-10 items-center transition-colors hover:text-slate-300 sm:min-h-0"
+            >
               Refunds
             </a>
-            <a href="/contact" className="transition-colors hover:text-slate-300">
+            <a
+              href="/contact"
+              className="inline-flex min-h-10 items-center transition-colors hover:text-slate-300 sm:min-h-0"
+            >
               Contact
             </a>
           </div>

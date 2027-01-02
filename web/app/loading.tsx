@@ -3,7 +3,7 @@ export default function Loading() {
     <div
       role="status"
       aria-live="polite"
-      className="flex min-h-screen flex-col items-center justify-center gap-4 bg-[#070b16] text-slate-300"
+      className="flex min-h-dvh flex-col items-center justify-center gap-4 bg-[#070b16] text-slate-300"
     >
       <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-white/10 bg-white/5">
         <div

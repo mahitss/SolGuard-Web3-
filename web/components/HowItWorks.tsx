@@ -52,7 +52,7 @@ export function HowItWorks() {
     <section
       id="how-it-works"
       aria-labelledby="how-it-works-heading"
-      className="scroll-mt-24 border-b border-slate-200/80 bg-[#f6f8fb] py-20 sm:py-28"
+      className="scroll-mt-28 border-b border-slate-200/80 bg-[#f6f8fb] py-16 sm:scroll-mt-20 sm:py-28"
     >
       <div className="mx-auto w-full max-w-[1200px] px-4 sm:px-6">
         <div className="mx-auto max-w-2xl text-center">
@@ -109,7 +109,7 @@ export function HowItWorks() {
                 type="button"
                 onClick={() => void handleCopy()}
                 aria-label={copied ? 'SDK snippet copied' : 'Copy SDK code snippet'}
-                className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-white/10 bg-white/5 px-2.5 text-[11px] font-medium text-slate-200 transition-colors duration-150 hover:bg-white/10"
+                className="inline-flex h-10 min-w-16 shrink-0 items-center justify-center gap-1.5 rounded-md border border-white/10 bg-white/5 px-3 text-[11px] font-medium text-slate-200 transition-colors duration-150 hover:bg-white/10 sm:h-7 sm:px-2.5"
               >
                 {copied ? 'Copied' : 'Copy'}
               </button>

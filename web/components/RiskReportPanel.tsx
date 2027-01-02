@@ -429,7 +429,7 @@ function ReportState({ report }: { report: RiskReport }) {
                   {finding.reason}
                 </p>
                 <details className="group mt-3 border-t border-slate-100 pt-2">
-                  <summary className="flex cursor-pointer items-center gap-1.5 rounded text-[11px] font-medium text-slate-500 transition-colors duration-150 hover:text-[#0b1220] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/30">
+                  <summary className="flex min-h-11 cursor-pointer items-center gap-1.5 rounded text-[11px] font-medium text-slate-500 transition-colors duration-150 hover:text-[#0b1220] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/30 sm:min-h-0">
                     <svg
                       viewBox="0 0 20 20"
                       fill="none"

@@ -29,7 +29,10 @@ export function PageHeader({ eyebrow, title, description, breadcrumb, children }
             aria-label="Breadcrumb"
             className="mb-8 flex flex-wrap items-center gap-1.5 text-xs text-slate-400"
           >
-            <a href="/" className="rounded transition-colors hover:text-white">
+            <a
+              href="/"
+              className="inline-flex min-h-10 items-center rounded px-1 transition-colors hover:text-white"
+            >
               Home
             </a>
             <span aria-hidden="true" className="text-slate-600">

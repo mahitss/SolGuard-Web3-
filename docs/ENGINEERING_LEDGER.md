@@ -47,6 +47,7 @@ This ledger records milestone decisions, status, and verification evidence under
 | SG-M019.7 | PNG favicon fallback, contact API hardening, color contrast E2E tests | Complete (merged and pushed to `origin/main` at `24f15ce`) |
 | SG-M019.8 | Contact form UI, contact page, error/loading/not-found E2E, manifest E2E, breadcrumb E2E | Complete (merged and pushed to `origin/main` at `b0cf150`) |
 | SG-M019.9 | ESLint + Prettier config, TypeScript version fix, Contact API rate-limit E2E resilience | Complete (local branch `feat/sg-m019-9-production-readiness`; not merged or pushed per gate) |
+| SG-M023 | Server-Side Gateway Proxy, Android PWA Readiness & Mobile UI Polish | Complete (feature branch `feat/sg-m023-server-gateway-proxy`; merged to `main` and pushed to `origin/main`) |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 
@@ -2389,6 +2390,58 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 - Contact API rate limiter and email provider behavior are unchanged (in-memory limiter; provider not configured locally).
 - No live Dodo dashboard webhook delivery was exercised; test-mode checkout remains gated by `NEXT_PUBLIC_DODO_CHECKOUT_URL`.
 - Screenshot artifacts live only in the git-ignored `web/test-results/` folder and were not committed.
+
+## SG-M023 — Server-Side Gateway Proxy, Android PWA Readiness & Mobile UI Polish (`web/`)
+
+**Status:** Complete (feature branch `feat/sg-m023-server-gateway-proxy`; merged to `main` and pushed to `origin/main`)
+
+**Date:** 2027-01-03
+
+**Base:** `main` at `871eed6` (SG-M022). Scope limited to `web/`, root `.gitignore` (ignore the local `.vercel/` CLI link), and this ledger entry; zero changes under `engine/`, `gateway/`, `sdk/`. Zero new npm dependencies.
+
+**Delivered - Server-side gateway proxy (`web/app/api/gateway/[...path]/route.ts`, `web/lib/gateway.ts`, `web/next.config.ts`):**
+
+- Added a same-origin Next.js route handler with an explicit method/path allowlist (`GET /health`, `GET /v1/billing/status`, `POST /v1/simulate`, `POST /v1/decode-evaluate`), a 1.1 MB body cap, 10 s upstream timeout, `cache-control: no-store`, and generic error envelopes for unconfigured, timed-out, or unreachable upstreams.
+- Browser-supplied `X-API-Key` still takes precedence (memory-only console field); otherwise the server-only `SOLGUARD_GATEWAY_API_KEY` is injected upstream so hosted visitors never receive a credential. `GET /health` stays unauthenticated. Only `Content-Type`, `Accept`, `X-Account-ID`, and the resolved `X-API-Key` are forwarded.
+- Build-time `NEXT_PUBLIC_GATEWAY_PROXY=true` switches the browser SDK base URL to the same origin and enables `/health` and `/v1/*` rewrites to the proxy; default direct-gateway mode and all E2E gateway mocks remain unchanged.
+- Verified locally with a mock upstream (credential injection, allowlist, body limit, timeout/error mapping), proxy-enabled targeted E2E, and the default full E2E suite.
+
+**Delivered - Android/PWA readiness (`web/public/sw.js`, `web/public/icons/`, `web/app/manifest.ts`, `web/app/layout.tsx`, `web/app/offline/page.tsx`, `web/components/ServiceWorkerRegistrar.tsx`, `web/components/InstallAppButton.tsx`, `web/next.config.ts`):**
+
+- Generated branded PNG icon set (`icon-192.png`, `icon-512.png`, `icon-maskable-192.png`, `icon-maskable-512.png`, `apple-touch-icon.png` 180x180) plus refreshed `favicon-32x32.png` and `app/icon.svg`.
+- Expanded the web app manifest with `id`, `scope`, `start_url: '/'`, standalone display with `display_override`, theme/background colors, language/direction/categories, 192/512 `any` and `maskable` PNG icons, SVG fallback, and app shortcuts for `/simulator`, `/docs`, and `/status`.
+- Added an offline-capable service worker (`sg-v1`) that precaches `/offline`, the manifest, and all icons; bypasses non-GET, cross-origin, RSC, `/sw.js`, `/health`, `/api/`, and `/v1/` requests; serves navigations network-first with cached-page then `/offline` fallback; serves `/_next/static` and precached assets cache-first. Registered only in production via `ServiceWorkerRegistrar`.
+- Added `InstallAppButton` (handles `beforeinstallprompt`/`appinstalled`, hidden when already standalone or unsupported) to the footer and mobile menu, and a branded `/offline` route with retry/simulator actions and offline tips.
+- Root layout now declares `viewport-fit=cover`, theme color, `appleWebApp` metadata, PNG + apple-touch icons, manifest link, and `min-h-dvh`. CSP allows `worker-src 'self'` and `manifest-src 'self'`; `/sw.js` is served with `Cache-Control: no-cache, no-store, must-revalidate` and `Service-Worker-Allowed: /`.
+
+**Delivered - Mobile UI polish (`web/components/Navbar.tsx`, `StatusBar.tsx`, `Footer.tsx`, `Console.tsx`, `Playground.tsx`, `RiskReportPanel.tsx`, `ApiKeyDialog.tsx`, `PlansBilling.tsx`, `HowItWorks.tsx`, `Capabilities.tsx`, `Hero.tsx`, `PageHeader.tsx`, `LegalPage.tsx`, `AdminShell.tsx`, `Layout.tsx`, `web/app/globals.css`, `error.tsx`, `loading.tsx`):**
+
+- `Navbar` gained a mobile hamburger menu with Simulator/Docs/Pricing/About links, Status and Sign in actions, install button slot, Escape-to-close, `100dvh` scroll cap, opaque panel, and 48px touch rows. `StatusBar` gained 44px icon buttons, a compact mobile Launch icon, and a swipeable one-row section nav with hidden scrollbar.
+- Added safe-area padding helpers (`env(safe-area-inset-top/bottom)`), `100dvh` minimum heights, 16px phone form-control font size to prevent focus zoom, `touch-action: manipulation`, tap-highlight suppression, reduced mobile section padding and scroll offsets, larger mobile controls, and full-width dialog sizing capped to `100dvh`.
+- Preserved every existing E2E selector, label, ARIA role, and copy string, plus all security guarantees (no secrets in localStorage/sessionStorage, no `dangerouslySetInnerHTML`, validated `NEXT_PUBLIC_DODO_CHECKOUT_URL`, no unsafe `target="_blank"` links).
+
+**Verification evidence:**
+
+| Check | Working directory | Command | Result |
+| --- | --- | --- | --- |
+| Typecheck | `web/` | `pnpm typecheck` (`tsc --noEmit`) | Pass - exit 0, no output |
+| Lint | `web/` | `pnpm lint` (`eslint . --ext .ts,.tsx`) | Pass - exit 0, 0 errors, 0 warnings |
+| Format check | `web/` | `pnpm format:check` (`prettier --check .`) | Pass - all matched files formatted |
+| Production build | `web/` | `pnpm build` (`next build`, Turbopack) | Pass - compiled successfully, 25 route entries generated including `/offline`, `/manifest.webmanifest`, and `ƒ /api/gateway/[...path]` |
+| Playwright E2E | `web/` | `pnpm test:e2e` | Pass - 142/142 tests (71 per project across desktop + mobile), including PNG icon dimension/fetch checks, CSP `worker-src`/`manifest-src`, Android metadata + mobile menu, service worker registration/precache, and offline fallback |
+| Proxy mock verification | `web/` | temporary mock upstream + proxy-enabled build (removed) | Pass - allowlisted routes only, server key injected when browser key absent, browser key forwarded when present, 413/502/504 error mapping, `ƒ /api/gateway/[...path]` present |
+| PWA runtime check | `web/` | temporary Playwright script (removed) | Pass - `/sw.js` 200 with no-cache and `Service-Worker-Allowed: /`, SW active and controlling, precache holds only static shell assets, offline navigation to uncached `/pricing` renders `/offline`, zero console errors |
+| Mobile route audit | `web/` | temporary Playwright script (removed) | Pass - 390x844 public/auth routes, 320/360 narrow home with gateway `unavailable`, and 1440x900 admin/status: no horizontal overflow, no console/page errors |
+| Scope check | repository root | `git diff --name-only` | Only `web/`, root `.gitignore`, `docs/ENGINEERING_LEDGER.md`; `engine/`, `gateway/`, `sdk/` untouched |
+
+**Known limitations / remaining:**
+
+- Hosted live simulations still require `SOLGUARD_GATEWAY_API_KEY` (server-only) and `NEXT_PUBLIC_GATEWAY_PROXY=true` (build-time) in Vercel Production. Until those are configured, production runs direct-gateway mode and unauthenticated POSTs to the hosted gateway return 401.
+- When the proxy is enabled, the gateway rate limiter keys on the proxy's egress address, so all public visitors share the gateway's per-IP bucket; raise `RATE_LIMIT_REQUESTS` on Render or add a trusted forwarding strategy later (gateway code intentionally unchanged here).
+- The service worker caches only same-origin static assets and previously visited pages; gateway, billing, contact, and health responses are never cached. Bump the `VERSION` constant when precache URLs or caching strategy change.
+- The install button appears only when the browser fires `beforeinstallprompt` (Chromium/Android); iOS uses Share > Add to Home Screen and still receives the manifest, icons, and apple-touch-icon.
+- `script-src 'self' 'unsafe-inline'` remains required for Next.js hydration; contact rate limiter/email provider and Dodo test-mode webhook behavior are unchanged.
+- Screenshot artifacts live only in the git-ignored `web/test-results/` folder and were not committed; the local `.vercel/` link and pulled env file remain ignored and uncommitted.
 
 ## Update protocol
 

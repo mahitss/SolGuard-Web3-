@@ -56,7 +56,7 @@ export function Playground({
   }
 
   const toggleClass =
-    'rounded-lg px-3 py-1.5 text-[11px] font-semibold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/30';
+    'inline-flex min-h-10 items-center justify-center rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/30 sm:min-h-0 sm:px-3 sm:py-1.5 sm:text-[11px]';
 
   return (
     <form
@@ -216,7 +216,7 @@ export function Playground({
               spellCheck={false}
               autoCapitalize="off"
               autoCorrect="off"
-              className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 font-mono text-xs text-[#0b1220] placeholder:text-slate-400 transition-colors duration-150 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500/15"
+              className="h-11 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-base text-[#0b1220] placeholder:text-slate-400 transition-colors duration-150 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500/15 sm:h-9 sm:px-2.5 sm:text-xs"
             />
             <p className="text-[11px] leading-5 text-slate-500">
               Used for authority targets, delegate spenders, and allowlisted programs. Leave empty
@@ -227,14 +227,14 @@ export function Playground({
           <div className="rounded-xl border border-slate-200 bg-slate-50/80 px-3.5 py-3">
             <label
               htmlFor="simulate-rpc"
-              className="flex cursor-pointer select-none items-center gap-2"
+              className="flex min-h-11 cursor-pointer select-none items-center gap-2.5"
             >
               <input
                 id="simulate-rpc"
                 type="checkbox"
                 checked={simulateRpc}
                 onChange={(event) => onSimulateRpcChange(event.target.checked)}
-                className="h-4 w-4 rounded border-slate-300 accent-sky-600 focus:ring-sky-500/30"
+                className="h-5 w-5 shrink-0 rounded border-slate-300 accent-sky-600 focus:ring-sky-500/30 sm:h-4 sm:w-4"
               />
               <span className="text-[13px] font-medium text-[#0b1220]">
                 Enrich with live RPC simulation (simulate_rpc)
@@ -263,7 +263,7 @@ export function Playground({
                     onClick={() => onSelectPreset(preset)}
                     aria-pressed={active}
                     title={preset.summary}
-                    className={`max-w-full rounded-full border px-3 py-1 text-left text-[11px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/30 ${
+                    className={`inline-flex min-h-10 max-w-full items-center rounded-full border px-3.5 py-1.5 text-left text-xs font-medium transition-colors duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/30 sm:min-h-0 sm:px-3 sm:py-1 sm:text-[11px] ${
                       active
                         ? 'border-[#070b16] bg-[#070b16] text-white shadow-[0_4px_12px_-4px_rgba(7,11,22,0.5)]'
                         : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50 hover:text-[#0b1220]'
@@ -297,7 +297,7 @@ export function Playground({
                   type="button"
                   onClick={onFormat}
                   disabled={validation.value === null}
-                  className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600 transition-colors duration-150 hover:border-slate-300 hover:text-[#0b1220] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/30 disabled:cursor-not-allowed disabled:opacity-40"
+                  className="inline-flex min-h-10 items-center rounded-md border border-slate-200 bg-white px-3 text-xs font-medium text-slate-600 transition-colors duration-150 hover:border-slate-300 hover:text-[#0b1220] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/30 disabled:cursor-not-allowed disabled:opacity-40 sm:min-h-0 sm:px-2 sm:py-0.5 sm:text-[11px]"
                 >
                   Format
                 </button>
@@ -359,7 +359,7 @@ export function Playground({
         <button
           type="submit"
           disabled={loading || activeValidation.value === null}
-          className="sg-btn sg-btn-primary h-10 min-w-44 shrink-0 disabled:bg-slate-200 disabled:text-slate-500 disabled:shadow-none"
+          className="sg-btn sg-btn-primary h-11 w-full min-w-44 shrink-0 disabled:bg-slate-200 disabled:text-slate-500 disabled:shadow-none sm:h-10 sm:w-auto"
         >
           {loading ? (
             <>

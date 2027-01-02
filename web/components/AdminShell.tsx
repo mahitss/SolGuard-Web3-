@@ -42,7 +42,7 @@ export function AdminShell({ title, description, active, actions, children }: Ad
                   key={item.key}
                   href={item.href}
                   aria-current={isActive ? 'page' : undefined}
-                  className={`-mb-px rounded-t-lg border-b-2 px-3.5 py-2.5 text-[12.5px] font-medium transition-colors ${
+                  className={`-mb-px inline-flex min-h-11 items-center rounded-t-lg border-b-2 px-3.5 py-2.5 text-[12.5px] font-medium transition-colors sm:min-h-0 ${
                     isActive
                       ? 'border-sky-500 text-[#0b1220]'
                       : 'border-transparent text-slate-500 hover:text-[#0b1220]'

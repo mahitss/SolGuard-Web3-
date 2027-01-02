@@ -50,7 +50,7 @@ export function LegalPage({
                         key={link.href}
                         href={link.href}
                         aria-current={active ? 'page' : undefined}
-                        className={`rounded-lg px-3 py-2 text-[13px] transition-colors ${
+                        className={`inline-flex min-h-11 items-center rounded-lg px-3 py-2 text-[13px] transition-colors sm:min-h-0 ${
                           active
                             ? 'bg-[#070b16] font-medium text-white'
                             : 'text-slate-600 hover:bg-slate-50 hover:text-[#0b1220]'
@@ -70,7 +70,7 @@ export function LegalPage({
                 </p>
                 <a
                   href="/contact"
-                  className="mt-2.5 inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-sky-700 hover:text-sky-900"
+                  className="mt-1 inline-flex min-h-10 items-center gap-1.5 text-[11.5px] font-semibold text-sky-700 hover:text-sky-900 sm:min-h-0 sm:mt-2.5"
                 >
                   Contact support
                   <svg viewBox="0 0 20 20" fill="none" className="h-3 w-3" aria-hidden="true">
@@ -87,7 +87,7 @@ export function LegalPage({
             </div>
           </aside>
 
-          <article className="min-w-0 rounded-2xl border border-slate-200 bg-white p-6 shadow-[0_24px_70px_-40px_rgba(15,23,42,0.25)] sm:p-10">
+          <article className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-[0_24px_70px_-40px_rgba(15,23,42,0.25)] sm:p-10">
             <div className="space-y-10">{children}</div>
           </article>
         </div>
@@ -116,7 +116,7 @@ export function LegalSection({ index, title, children }: LegalSectionProps) {
           {title}
         </h2>
       </div>
-      <div className="mt-3 pl-[42px] text-[13.5px] leading-7 text-slate-600">{children}</div>
+      <div className="mt-3 text-[13.5px] leading-7 text-slate-600 sm:pl-[42px]">{children}</div>
     </section>
   );
 }

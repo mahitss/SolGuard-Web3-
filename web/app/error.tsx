@@ -21,7 +21,7 @@ export default function Error({
   return (
     <main
       aria-label="Application error"
-      className="flex min-h-screen items-center justify-center bg-[#070b16] px-5 py-16 text-white"
+      className="flex min-h-dvh items-center justify-center bg-[#070b16] px-5 py-16 text-white"
     >
       <div className="w-full max-w-[560px] rounded-2xl border border-white/10 bg-white/[0.03] p-8 text-center shadow-[0_32px_90px_-32px_rgba(0,0,0,0.6)] sm:p-10">
         <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-rose-400/25 bg-rose-400/10 text-rose-300">
@@ -44,7 +44,7 @@ export default function Error({
         <button
           type="button"
           onClick={() => reset()}
-          className="mt-7 inline-flex h-10 items-center justify-center rounded-xl bg-white px-5 text-sm font-semibold text-[#070b16] transition-colors hover:bg-sky-100"
+          className="mt-7 inline-flex h-11 items-center justify-center rounded-xl bg-white px-5 text-sm font-semibold text-[#070b16] transition-colors hover:bg-sky-100"
         >
           Try again
         </button>

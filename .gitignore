@@ -30,6 +30,9 @@ web/test-results/
 web/playwright-report/
 web/blob-report/
 
+# Vercel CLI local link and pulled env files
+.vercel/
+
 # Logs
 *.log
 npm-debug.log*

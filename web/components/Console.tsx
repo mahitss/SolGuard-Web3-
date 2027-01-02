@@ -128,7 +128,7 @@ export function Console() {
     health.gateway === 'checking' ? 'Checking' : workbenchHealthy ? 'Live' : 'Degraded';
 
   return (
-    <div id="top" className="flex min-h-screen flex-col bg-[#f6f8fb] text-[#0b1220]">
+    <div id="top" className="flex min-h-dvh flex-col bg-[#f6f8fb] text-[#0b1220]">
       <a href="#main-content" className="sg-skip-link">
         Skip to content
       </a>
@@ -156,7 +156,7 @@ export function Console() {
         <section
           id="simulator"
           aria-labelledby="simulator-heading"
-          className="relative scroll-mt-24 border-b border-slate-200/80 bg-[#f6f8fb] py-16 sm:scroll-mt-20 sm:py-24"
+          className="relative scroll-mt-28 border-b border-slate-200/80 bg-[#f6f8fb] py-12 sm:scroll-mt-20 sm:py-24"
         >
           <div className="mx-auto w-full max-w-[1280px] px-4 sm:px-6">
             <div className="mx-auto max-w-2xl text-center">
@@ -228,7 +228,7 @@ export function Console() {
                     autoCorrect="off"
                     placeholder="Optional · memory only"
                     aria-describedby="api-key-hint"
-                    className="h-8 min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 font-mono text-[11px] text-[#0b1220] placeholder:text-slate-400 transition-colors duration-150 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500/15 sm:w-56 sm:flex-none"
+                    className="h-11 min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 font-mono text-base text-[#0b1220] placeholder:text-slate-400 transition-colors duration-150 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500/15 sm:h-8 sm:w-56 sm:flex-none sm:px-2.5 sm:text-[11px]"
                   />
                   <p id="api-key-hint" className="sr-only">
                     Optional. Sent only on POST /v1/simulate and POST /v1/decode-evaluate; never
@@ -237,7 +237,7 @@ export function Console() {
                 </div>
               </div>
 
-              <div className="grid gap-4 bg-slate-50/70 p-3 sm:p-4 lg:grid-cols-[minmax(0,1.02fr)_minmax(0,0.98fr)] lg:items-stretch">
+              <div className="grid gap-3 bg-slate-50/70 p-3 sm:gap-4 sm:p-4 lg:grid-cols-[minmax(0,1.02fr)_minmax(0,0.98fr)] lg:items-stretch">
                 <Playground
                   mode={mode}
                   onModeChange={handleModeChange}

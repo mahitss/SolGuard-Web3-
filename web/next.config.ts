@@ -1,7 +1,24 @@
 import type { NextConfig } from 'next';
 
+const gatewayProxyEnabled = process.env.NEXT_PUBLIC_GATEWAY_PROXY?.trim().toLowerCase() === 'true';
+
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  async rewrites() {
+    if (!gatewayProxyEnabled) {
+      return [];
+    }
+    return [
+      {
+        source: '/health',
+        destination: '/api/gateway/health',
+      },
+      {
+        source: '/v1/:path*',
+        destination: '/api/gateway/v1/:path*',
+      },
+    ];
+  },
   async headers() {
     return [
       {
@@ -20,7 +37,8 @@ const nextConfig: NextConfig = {
               "base-uri 'self'",
               "form-action 'self'",
               "object-src 'none'",
-              "worker-src 'none'",
+              "worker-src 'self'",
+              "manifest-src 'self'",
             ].join('; '),
           },
           {
@@ -54,6 +72,19 @@ const nextConfig: NextConfig = {
           {
             key: 'Cross-Origin-Resource-Policy',
             value: 'same-origin',
+          },
+        ],
+      },
+      {
+        source: '/sw.js',
+        headers: [
+          {
+            key: 'Cache-Control',
+            value: 'no-cache, no-store, must-revalidate',
+          },
+          {
+            key: 'Service-Worker-Allowed',
+            value: '/',
           },
         ],
       },
