@@ -9,16 +9,22 @@ export const metadata: Metadata = {
 
 export default function Privacy() {
   return (
-    <main className="mx-auto w-full max-w-[720px] px-6 py-12">
-      <h1 className="text-[20px] font-semibold tracking-tight text-[#111111]">
+    <main aria-label="Privacy Policy" className="mx-auto w-full max-w-[720px] px-6 py-12">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:absolute focus:top-4 focus:left-4 focus:z-50 focus:px-4 focus:py-2 focus:bg-[#111111] focus:text-white focus:rounded"
+      >
+        Skip to content
+      </a>
+      <h1 id="main-content" className="text-[20px] font-semibold tracking-tight text-[#111111]">
         Privacy Policy
       </h1>
       <p className="mt-2 text-[13px] leading-6 text-[#52525b]">
         Last updated: December 31, 2026
       </p>
 
-      <section className="mt-8">
-        <h2 className="text-[15px] font-semibold text-[#111111]">
+      <section aria-labelledby="section-1" className="mt-8">
+        <h2 id="section-1" className="text-[15px] font-semibold text-[#111111]">
           1. Information we do not collect or store
         </h2>
         <p className="mt-2 text-[14px] leading-7 text-[#52525b]">
@@ -30,8 +36,8 @@ export default function Privacy() {
         </p>
       </section>
 
-      <section className="mt-8">
-        <h2 className="text-[15px] font-semibold text-[#111111]">
+      <section aria-labelledby="section-2" className="mt-8">
+        <h2 id="section-2" className="text-[15px] font-semibold text-[#111111]">
           2. Minimal telemetry
         </h2>
         <p className="mt-2 text-[14px] leading-7 text-[#52525b]">
@@ -43,8 +49,8 @@ export default function Privacy() {
         </p>
       </section>
 
-      <section className="mt-8">
-        <h2 className="text-[15px] font-semibold text-[#111111]">
+      <section aria-labelledby="section-3" className="mt-8">
+        <h2 id="section-3" className="text-[15px] font-semibold text-[#111111]">
           3. Payments (Dodo Payments)
         </h2>
         <p className="mt-2 text-[14px] leading-7 text-[#52525b]">
@@ -58,8 +64,8 @@ export default function Privacy() {
         </p>
       </section>
 
-      <section className="mt-8">
-        <h2 className="text-[15px] font-semibold text-[#111111]">
+      <section aria-labelledby="section-4" className="mt-8">
+        <h2 id="section-4" className="text-[15px] font-semibold text-[#111111]">
           4. Your rights
         </h2>
         <p className="mt-2 text-[14px] leading-7 text-[#52525b]">

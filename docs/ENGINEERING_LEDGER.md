@@ -41,7 +41,8 @@ This ledger records milestone decisions, status, and verification evidence under
 | SG-M016.1 | CHANGELOG.md, v0.2.0-rc1 Release Notes & Hosted Deployment Checklist | Complete (local commit on `feat/sg-m016-1-release-notes`; pending merge/push/tag) |
 | SG-M019.2 | Dodo compliance pages, SEO/OG metadata, favicon, and Playwright screenshot audit | Complete (merged and pushed to `origin/main` at `5351356`) |
 | SG-M019.3 | SEO hardening: metadataBase, canonical URLs, meta-tag + favicon E2E assertions | Complete (merged and pushed to `origin/main` at `686785e`) |
-| SG-M019.4 | CSP headers, robots.txt, sitemap.xml, contact email replacement | Complete (local branch `feat/sg-m019-4-a11y-csp`; not merged or pushed per gate) |
+| SG-M019.4 | CSP headers, robots.txt, sitemap.xml, contact email replacement | Complete (merged and pushed to `origin/main` at `a7cd686`) |
+| SG-M019.5 | Accessibility landmarks + security headers (HSTS, Permissions-Policy) | Complete (local branch `feat/sg-m019-5-a11y-headers`; not merged or pushed per gate) |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 
@@ -2017,7 +2018,54 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 - `script-src 'self' 'unsafe-inline'` is required for Next.js client-side hydration; this allows inline scripts but still blocks `unsafe-eval`, external scripts from other domains, and inline event handlers.
 - CSP `connect-src` includes `http://127.0.0.1:8080` for local development gateway access; this is a loopback address not reachable externally.
 - No live Dodo dashboard webhook delivery was exercised; Dodo compliance relies on the checkout URL being configured via `NEXT_PUBLIC_DODO_CHECKOUT_URL`.
-- Changes remain local on `feat/sg-m019-4-a11y-csp`; merge and push are intentionally pending review per the gated milestone instruction.
+- SG-M019.4 merged and pushed to `origin/main` at `a7cd686`.
+
+## SG-M019.5 — Accessibility Landmarks + Security Headers (`web/`)
+
+**Status:** Complete (local branch `feat/sg-m019-5-a11y-headers`; not merged or pushed per gate)
+
+**Date:** 2027-01-02
+
+**Base:** `main` at `a7cd686` (SG-M019.4). Created `feat/sg-m019-5-a11y-headers` from `main`. Scope limited to `web/` plus this ledger entry; zero changes under `engine/`, `gateway/`, `sdk/`, and zero new npm dependencies.
+
+**Delivered — Security headers (`web/next.config.ts`):**
+
+- Added `Strict-Transport-Security: max-age=31536000; includeSubDomains` on all routes.
+- Added `Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()` on all routes, disabling sensitive browser features.
+
+**Delivered — Accessibility (`web/app/terms/page.tsx`, `web/app/privacy/page.tsx`, `web/app/refunds/page.tsx`):**
+
+- Added skip-to-content link (`<a href="#main-content">`) at the top of each legal page, visually hidden until focused.
+- Added `aria-label` to `<main>` landmark on each legal page (e.g., `aria-label="Terms of Service"`).
+- Added `id="main-content"` on `<h1>` and `id="section-N"` on each `<h2>` with `aria-labelledby` on corresponding `<section>` for screen reader navigation.
+
+**Delivered — Accessibility E2E assertions (`web/e2e/console.spec.ts`):**
+
+- Added `assertAccessibility()` verifying: `<main>` has `aria-label`, exactly one `<h1>` visible, skip-to-content link present with correct `href`, and all `<a[href]>` links are enabled.
+- Added 6 new tests (3 routes × 2 viewports: desktop 1440x900, mobile 375x812).
+
+**Security controls:**
+
+- No `localStorage`/`sessionStorage` secrets; no `dangerouslySetInnerHTML`; `NEXT_PUBLIC_DODO_CHECKOUT_URL` validation unchanged.
+- CSP now hardened with HSTS and Permissions-Policy; only same-origin + gateway connections allowed.
+- Only `web/` and `docs/ENGINEERING_LEDGER.md` changed.
+
+**Verification evidence:**
+
+| Check | Working directory | Command | Result |
+| --- | --- | --- | --- |
+| Typecheck | `web/` | `pnpm typecheck` (`tsc --noEmit`) | Pass — exit 0, no output |
+| Production build | `web/` | `pnpm build` (`next build`, Turbopack) | Pass — compiled successfully, no warnings, all routes prerendered static, exit 0 |
+| Playwright E2E | `web/` | `pnpm test:e2e` | Pass — 82/82 tests (41 per project across desktop + mobile), exit 0; 6 new accessibility tests all passing |
+| Scope check | repository root | `git diff --name-only` | Only `web/next.config.ts`, `web/app/terms/page.tsx`, `web/app/privacy/page.tsx`, `web/app/refunds/page.tsx`, `web/e2e/console.spec.ts`, `docs/ENGINEERING_LEDGER.md`; `engine/`, `gateway/`, `sdk/` untouched |
+
+**Known limitations / remaining:**
+
+- Skip-to-content link is visually hidden by default (uses `sr-only` pattern) and only appears on focus; this is standard behavior.
+- HSTS `includeSubDomains` applies to all subdomains of `solguard-web.vercel.app`; ensure all subdomains serve HTTPS before enabling in production.
+- Permissions-Policy values are empty lists (`()`), fully disabling camera, microphone, geolocation, and payment features; relax if any feature is needed in the future.
+- No live Dodo dashboard webhook delivery was exercised; Dodo compliance relies on the checkout URL being configured via `NEXT_PUBLIC_DODO_CHECKOUT_URL`.
+- Changes remain local on `feat/sg-m019-5-a11y-headers`; merge and push are intentionally pending review per the gated milestone instruction.
 
 ## Update protocol
 

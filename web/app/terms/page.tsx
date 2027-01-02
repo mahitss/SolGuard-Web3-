@@ -9,16 +9,22 @@ export const metadata: Metadata = {
 
 export default function Terms() {
   return (
-    <main className="mx-auto w-full max-w-[720px] px-6 py-12">
-      <h1 className="text-[20px] font-semibold tracking-tight text-[#111111]">
+    <main aria-label="Terms of Service" className="mx-auto w-full max-w-[720px] px-6 py-12">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:absolute focus:top-4 focus:left-4 focus:z-50 focus:px-4 focus:py-2 focus:bg-[#111111] focus:text-white focus:rounded"
+      >
+        Skip to content
+      </a>
+      <h1 id="main-content" className="text-[20px] font-semibold tracking-tight text-[#111111]">
         Terms of Service
       </h1>
       <p className="mt-2 text-[13px] leading-6 text-[#52525b]">
         Last updated: December 31, 2026
       </p>
 
-      <section className="mt-8">
-        <h2 className="text-[15px] font-semibold text-[#111111]">
+      <section aria-labelledby="section-1" className="mt-8">
+        <h2 id="section-1" className="text-[15px] font-semibold text-[#111111]">
           1. Non-custodial simulator
         </h2>
         <p className="mt-2 text-[14px] leading-7 text-[#52525b]">
@@ -30,8 +36,8 @@ export default function Terms() {
         </p>
       </section>
 
-      <section className="mt-8">
-        <h2 className="text-[15px] font-semibold text-[#111111]">
+      <section aria-labelledby="section-2" className="mt-8">
+        <h2 id="section-2" className="text-[15px] font-semibold text-[#111111]">
           2. Beta / test-mode notice
         </h2>
         <p className="mt-2 text-[14px] leading-7 text-[#52525b]">
@@ -43,8 +49,8 @@ export default function Terms() {
         </p>
       </section>
 
-      <section className="mt-8">
-        <h2 className="text-[15px] font-semibold text-[#111111]">
+      <section aria-labelledby="section-3" className="mt-8">
+        <h2 id="section-3" className="text-[15px] font-semibold text-[#111111]">
           3. No financial advice
         </h2>
         <p className="mt-2 text-[14px] leading-7 text-[#52525b]">
@@ -55,8 +61,8 @@ export default function Terms() {
         </p>
       </section>
 
-      <section className="mt-8">
-        <h2 className="text-[15px] font-semibold text-[#111111]">
+      <section aria-labelledby="section-4" className="mt-8">
+        <h2 id="section-4" className="text-[15px] font-semibold text-[#111111]">
           4. Your responsibility
         </h2>
         <p className="mt-2 text-[14px] leading-7 text-[#52525b]">
@@ -67,8 +73,8 @@ export default function Terms() {
         </p>
       </section>
 
-      <section className="mt-8">
-        <h2 className="text-[15px] font-semibold text-[#111111]">
+      <section aria-labelledby="section-5" className="mt-8">
+        <h2 id="section-5" className="text-[15px] font-semibold text-[#111111]">
           5. Limitation of liability
         </h2>
         <p className="mt-2 text-[14px] leading-7 text-[#52525b]">
@@ -79,8 +85,8 @@ export default function Terms() {
         </p>
       </section>
 
-      <section className="mt-8">
-        <h2 className="text-[15px] font-semibold text-[#111111]">
+      <section aria-labelledby="section-6" className="mt-8">
+        <h2 id="section-6" className="text-[15px] font-semibold text-[#111111]">
           6. Contact
         </h2>
         <p className="mt-2 text-[14px] leading-7 text-[#52525b]">

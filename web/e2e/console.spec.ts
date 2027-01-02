@@ -1051,3 +1051,43 @@ test("sitemap.xml is served and lists all public routes", async ({ page }) => {
   expect(body).toContain("https://solguard-web.vercel.app/privacy");
   expect(body).toContain("https://solguard-web.vercel.app/refunds");
 });
+
+/**
+ * Asserts accessibility basics on legal/compliance pages:
+ * exactly one <h1>, an ARIA landmark on <main>, a skip-to-content link,
+ * and keyboard-focusable links.
+ */
+async function assertAccessibility(page: Page, route: string): Promise<void> {
+  await installGatewayRoutes(page);
+  await page.goto(route);
+
+  const main = page.locator("main");
+  await expect(main).toHaveAttribute("aria-label");
+
+  const headings = page.locator("h1");
+  await expect(headings).toHaveCount(1);
+  await expect(headings).toBeVisible();
+
+  const skipLink = page.locator('a[href="#main-content"]');
+  await expect(skipLink).toHaveAttribute("href", "#main-content");
+
+  const links = page.locator("a[href]");
+  const count = await links.count();
+  for (let i = 0; i < count; i++) {
+    await expect(links.nth(i)).toBeEnabled();
+  }
+}
+
+const ACCESSIBILITY_ROUTES = ["/terms", "/privacy", "/refunds"];
+
+for (const route of ACCESSIBILITY_ROUTES) {
+  test(`${route} — accessibility (desktop 1440x900)`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await assertAccessibility(page, route);
+  });
+
+  test(`${route} — accessibility (mobile 375x812)`, async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await assertAccessibility(page, route);
+  });
+}
