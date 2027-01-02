@@ -1,9 +1,7 @@
 import type { Metadata } from 'next';
 
 export const metadata: Metadata = {
-  alternates: {
-    canonical: 'https://solguard-web.vercel.app/terms',
-  },
+  title: 'Terms of Service — SolGuard',
 };
 
 export default function Terms() {

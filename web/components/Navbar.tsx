@@ -3,7 +3,6 @@
 import * as React from 'react';
 import { Badge } from './ui/Badge';
 import { Avatar } from './ui/Avatar';
-import { SiteLogo } from './SiteLogo';
 
 type NavbarProps = {
   user?: { name: string; email: string; role: string } | null;

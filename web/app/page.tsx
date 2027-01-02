@@ -63,13 +63,13 @@ export default function Home() {
                 >
                   <div className="flex gap-4 mb-4">
                     <div
+                      className="animate-pulse"
                       style={{
                         height: '4px',
                         width: '70%',
                         background: '#cbd5e1',
                         borderRadius: '2px',
                       }}
-                      className="animate-pulse"
                     />
                     <div
                       style={{
@@ -115,13 +115,9 @@ export default function Home() {
 
       <section className="sg-section">
         <div className="sg-container">
-          <div className="sg-text-center mb-12">
-            <h2 className="sg-text-3xl sg-font-bold mb-4">Built for transaction security</h2>
-            <p className="sg-text-lg text-[#52525b] max-w-2xl mx-auto">
-              Every feature is designed to help you catch malicious transactions before they drain
-              your wallet.
-            </p>
-          </div>
+          <h2 className="sg-text-3xl sg-font-bold sg-text-center mb-12">
+            Built for transaction security
+          </h2>
           <div
             className="sg-grid sg-grid-cols-1 md:sg-grid-cols-3 lg:sg-grid-cols-4"
             style={{ gap: '1.5rem' }}
@@ -165,68 +161,63 @@ export default function Home() {
 
       <section className="sg-section bg-[#f1f5f9]">
         <div className="sg-container">
-          <div
-            className="sg-grid sg-grid-cols-1 lg:sg-grid-cols-2"
-            style={{ gap: '3rem', alignItems: 'center' }}
-          >
-            <div className="sg-flex sg-justify-center">
+          <div className="sg-flex sg-items-center sg-justify-center">
+            <div
+              className="sg-card sg-shadow-xl"
+              style={{ padding: '2rem', width: '100%', maxWidth: '560px' }}
+            >
               <div
-                className="sg-card sg-shadow-xl"
-                style={{ padding: '2rem', width: '100%', maxWidth: '560px' }}
+                style={{
+                  background: '#f1f5f9',
+                  borderRadius: '0.5rem',
+                  padding: '1rem',
+                  height: '240px',
+                }}
               >
                 <div
                   style={{
-                    background: '#f1f5f9',
-                    borderRadius: '0.5rem',
-                    padding: '1rem',
-                    height: '240px',
+                    height: '4px',
+                    width: '60%',
+                    background: '#cbd5e1',
+                    borderRadius: '2px',
+                    marginBottom: '1rem',
                   }}
-                >
-                  <div
-                    style={{
-                      height: '4px',
-                      width: '60%',
-                      background: '#cbd5e1',
-                      borderRadius: '2px',
-                      marginBottom: '1rem',
-                    }}
-                  />
-                  <div
-                    style={{
-                      height: '4px',
-                      width: '40%',
-                      background: '#cbd5e1',
-                      borderRadius: '2px',
-                      marginBottom: '1.5rem',
-                    }}
-                  />
-                  <div
-                    style={{
-                      height: '28px',
-                      width: '100%',
-                      background: '#e2e8f0',
-                      borderRadius: '4px',
-                      marginBottom: '0.75rem',
-                    }}
-                  />
-                  <div
-                    style={{
-                      height: '28px',
-                      width: '70%',
-                      background: '#e2e8f0',
-                      borderRadius: '4px',
-                      marginBottom: '0.75rem',
-                    }}
-                  />
-                  <div
-                    style={{
-                      height: '28px',
-                      width: '90%',
-                      background: '#e2e8f0',
-                      borderRadius: '4px',
-                    }}
-                  />
-                </div>
+                />
+                <div
+                  style={{
+                    height: '4px',
+                    width: '40%',
+                    background: '#cbd5e1',
+                    borderRadius: '2px',
+                    marginBottom: '1.5rem',
+                  }}
+                />
+                <div
+                  style={{
+                    height: '28px',
+                    width: '100%',
+                    background: '#e2e8f0',
+                    borderRadius: '4px',
+                    marginBottom: '0.75rem',
+                  }}
+                />
+                <div
+                  style={{
+                    height: '28px',
+                    width: '70%',
+                    background: '#e2e8f0',
+                    borderRadius: '4px',
+                    marginBottom: '0.75rem',
+                  }}
+                />
+                <div
+                  style={{
+                    height: '28px',
+                    width: '95%',
+                    background: '#e2e8f0',
+                    borderRadius: '4px',
+                  }}
+                />
               </div>
             </div>
             <div>
