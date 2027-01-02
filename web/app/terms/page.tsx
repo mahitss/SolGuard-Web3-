@@ -84,7 +84,7 @@ export default function Terms() {
           6. Contact
         </h2>
         <p className="mt-2 text-[14px] leading-7 text-[#52525b]">
-          Questions about these terms: contact@example.com (placeholder)
+          Questions about these terms: support@solguard-web.vercel.app
         </p>
       </section>
 

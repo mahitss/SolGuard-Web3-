@@ -989,3 +989,65 @@ for (const route of SEO_ROUTES) {
     await assertSeoTags(page, route);
   });
 }
+
+/**
+ * Asserts security headers are present on a route response.
+ */
+async function assertSecurityHeaders(page: Page, route: string): Promise<void> {
+  await installGatewayRoutes(page);
+  const res = await page.request.fetch(`http://127.0.0.1:3100${route}`);
+  expect(res.status()).toBe(200);
+
+  const csp = res.headers()["content-security-policy"];
+  expect(csp).toBeDefined();
+  expect(csp).toContain("default-src 'self'");
+  expect(csp).toContain("script-src 'self'");
+  expect(csp).toContain("style-src 'self'");
+  expect(csp).toContain("frame-ancestors 'none'");
+  expect(csp).toContain("object-src 'none'");
+
+  expect(res.headers()["x-content-type-options"]).toBe("nosniff");
+  expect(res.headers()["x-frame-options"]).toBe("DENY");
+  expect(res.headers()["referrer-policy"]).toBe(
+    "strict-origin-when-cross-origin",
+  );
+}
+
+const SECURITY_ROUTES = ["/", "/terms", "/privacy", "/refunds"];
+
+for (const route of SECURITY_ROUTES) {
+  test(`${route} — security headers (desktop 1440x900)`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await assertSecurityHeaders(page, route);
+  });
+
+  test(`${route} — security headers (mobile 375x812)`, async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await assertSecurityHeaders(page, route);
+  });
+}
+
+test("robots.txt is served with allow-all rules and sitemap reference", async ({
+  page,
+}) => {
+  await installGatewayRoutes(page);
+  const res = await page.request.fetch("http://127.0.0.1:3100/robots.txt");
+  expect(res.status()).toBe(200);
+  const body = await res.text();
+  expect(body).toMatch(/user-agent:\s*\*/i);
+  expect(body).toContain("Allow: /");
+  expect(body).toContain(
+    "Sitemap: https://solguard-web.vercel.app/sitemap.xml",
+  );
+});
+
+test("sitemap.xml is served and lists all public routes", async ({ page }) => {
+  await installGatewayRoutes(page);
+  const res = await page.request.fetch("http://127.0.0.1:3100/sitemap.xml");
+  expect(res.status()).toBe(200);
+  const body = await res.text();
+  expect(body).toContain("https://solguard-web.vercel.app/");
+  expect(body).toContain("https://solguard-web.vercel.app/terms");
+  expect(body).toContain("https://solguard-web.vercel.app/privacy");
+  expect(body).toContain("https://solguard-web.vercel.app/refunds");
+});

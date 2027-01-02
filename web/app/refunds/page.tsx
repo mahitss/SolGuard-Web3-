@@ -49,7 +49,7 @@ export default function Refunds() {
           No real charges are processed in test mode, so there is nothing to
           refund. If live-mode billing is enabled in the future, refund
           requests will be reviewed case by case. Contact:
-          contact@example.com (placeholder).
+          support@solguard-web.vercel.app.
         </p>
       </section>
 
@@ -58,7 +58,7 @@ export default function Refunds() {
           4. Contact
         </h2>
         <p className="mt-2 text-[14px] leading-7 text-[#52525b]">
-          Billing questions: contact@example.com (placeholder).
+          Billing questions: support@solguard-web.vercel.app.
         </p>
       </section>
 

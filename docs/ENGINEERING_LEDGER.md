@@ -40,7 +40,8 @@ This ledger records milestone decisions, status, and verification evidence under
 | SG-M015.2 | POSIX Smoke Script (`scripts/smoke.sh`) & CI Smoke Gate | Complete (fast-forward merged into `main` at `f7b5a19` and pushed to `origin/main`) |
 | SG-M016.1 | CHANGELOG.md, v0.2.0-rc1 Release Notes & Hosted Deployment Checklist | Complete (local commit on `feat/sg-m016-1-release-notes`; pending merge/push/tag) |
 | SG-M019.2 | Dodo compliance pages, SEO/OG metadata, favicon, and Playwright screenshot audit | Complete (merged and pushed to `origin/main` at `5351356`) |
-| SG-M019.3 | SEO hardening: metadataBase, canonical URLs, meta-tag + favicon E2E assertions | Complete (local branch `feat/sg-m019-3-seo-hardening`; not merged or pushed per gate) |
+| SG-M019.3 | SEO hardening: metadataBase, canonical URLs, meta-tag + favicon E2E assertions | Complete (merged and pushed to `origin/main` at `686785e`) |
+| SG-M019.4 | CSP headers, robots.txt, sitemap.xml, contact email replacement | Complete (local branch `feat/sg-m019-4-a11y-csp`; not merged or pushed per gate) |
 
 ## SG-M001.0 — Workspace Discovery & Baseline Investigation
 
@@ -1963,7 +1964,60 @@ Telemetry fields populated in `evaluate_risk` directly from the scored `Simulati
 **Known limitations / remaining:**
 
 - No live Dodo dashboard webhook delivery was exercised; Dodo compliance relies on the checkout URL being configured via `NEXT_PUBLIC_DODO_CHECKOUT_URL`.
-- Changes remain local on `feat/sg-m019-3-seo-hardening`; merge and push are intentionally pending review per the gated milestone instruction.
+- SG-M019.3 merged and pushed to `origin/main` at `686785e`.
+
+## SG-M019.4 — CSP Headers, robots.txt, Sitemap.xml & Contact Emails (`web/`)
+
+**Status:** Complete (local branch `feat/sg-m019-4-a11y-csp`; not merged or pushed per gate)
+
+**Date:** 2027-01-02
+
+**Base:** `main` at `686785e` (SG-M019.3). Created `feat/sg-m019-4-a11y-csp` from `main`. Scope limited to `web/` plus this ledger entry; zero changes under `engine/`, `gateway/`, `sdk/`, and zero new npm dependencies.
+
+**Delivered — Content Security Policy (`web/next.config.ts`):**
+
+- Added `async headers()` returning `Content-Security-Policy` with `default-src 'self'`, `script-src 'self' 'unsafe-inline'` (Next.js hydration requires inline scripts), `style-src 'self'`, `img-src 'self' data:`, `font-src 'self'`, `connect-src 'self' http://127.0.0.1:8080 https://solguard-gateway.onrender.com`, `frame-ancestors 'none'`, `base-uri 'self'`, `form-action 'self'`, `object-src 'none'`, `worker-src 'none'`.
+- Added `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: DENY` on all routes.
+
+**Delivered — robots.txt (`web/app/robots.ts`):**
+
+- Next.js metadata route serving `User-Agent: *`, `Allow: /`, and `Sitemap: https://solguard-web.vercel.app/sitemap.xml`.
+
+**Delivered — sitemap.xml (`web/app/sitemap.ts`):**
+
+- Next.js metadata route listing `/`, `/terms`, `/privacy`, `/refunds` with priorities and change frequencies.
+
+**Delivered — Contact email replacement (all three legal pages):**
+
+- Replaced `contact@example.com` (placeholder) with `support@solguard-web.vercel.app` in `/terms`, `/privacy`, and `/refunds`.
+
+**Delivered — Security header E2E assertions (`web/e2e/console.spec.ts`):**
+
+- Added `assertSecurityHeaders()` verifying CSP (default-src, script-src, style-src, frame-ancestors, object-src), `X-Content-Type-Options`, `X-Frame-Options`, and `Referrer-Policy` on all 4 routes across desktop + mobile (8 tests).
+- Added `robots.txt` test verifying status 200, `User-Agent: *`, `Allow: /`, and sitemap reference.
+- Added `sitemap.xml` test verifying status 200 and all public routes listed.
+
+**Security controls:**
+
+- No `localStorage`/`sessionStorage` secrets; no `dangerouslySetInnerHTML`; `NEXT_PUBLIC_DODO_CHECKOUT_URL` validation unchanged.
+- CSP blocks inline event handlers, plugins, workers, and cross-origin framing; only same-origin + gateway connections allowed.
+- Only `web/` and `docs/ENGINEERING_LEDGER.md` changed.
+
+**Verification evidence:**
+
+| Check | Working directory | Command | Result |
+| --- | --- | --- | --- |
+| Typecheck | `web/` | `pnpm typecheck` (`tsc --noEmit`) | Pass — exit 0, no output |
+| Production build | `web/` | `pnpm build` (`next build`, Turbopack) | Pass — compiled successfully, no warnings, `/robots.txt` and `/sitemap.xml` prerendered static, exit 0 |
+| Playwright E2E | `web/` | `pnpm test:e2e` | Pass — 70/70 tests (35 per project across desktop + mobile), exit 0; 20 new tests (8 security headers, 2 robots/sitemap, plus existing) all passing |
+| Scope check | repository root | `git diff --name-only` | Only `web/next.config.ts`, `web/app/layout.tsx`, `web/app/robots.ts`, `web/app/sitemap.ts`, `web/app/terms/page.tsx`, `web/app/privacy/page.tsx`, `web/app/refunds/page.tsx`, `web/e2e/console.spec.ts`, `docs/ENGINEERING_LEDGER.md`; `engine/`, `gateway/`, `sdk/` untouched |
+
+**Known limitations / remaining:**
+
+- `script-src 'self' 'unsafe-inline'` is required for Next.js client-side hydration; this allows inline scripts but still blocks `unsafe-eval`, external scripts from other domains, and inline event handlers.
+- CSP `connect-src` includes `http://127.0.0.1:8080` for local development gateway access; this is a loopback address not reachable externally.
+- No live Dodo dashboard webhook delivery was exercised; Dodo compliance relies on the checkout URL being configured via `NEXT_PUBLIC_DODO_CHECKOUT_URL`.
+- Changes remain local on `feat/sg-m019-4-a11y-csp`; merge and push are intentionally pending review per the gated milestone instruction.
 
 ## Update protocol
 

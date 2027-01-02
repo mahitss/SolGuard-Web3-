@@ -65,7 +65,7 @@ export default function Privacy() {
         <p className="mt-2 text-[14px] leading-7 text-[#52525b]">
           Because we do not create accounts or retain personal identifiers,
           there is no account data to export or delete. If you have questions
-          about this policy, contact: contact@example.com (placeholder).
+          about this policy, contact: support@solguard-web.vercel.app.
         </p>
       </section>
 
