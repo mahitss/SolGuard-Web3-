@@ -1,7 +1,24 @@
 import type { NextConfig } from 'next';
 
+const gatewayProxyEnabled = process.env.NEXT_PUBLIC_GATEWAY_PROXY?.trim().toLowerCase() === 'true';
+
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  async rewrites() {
+    if (!gatewayProxyEnabled) {
+      return [];
+    }
+    return [
+      {
+        source: '/health',
+        destination: '/api/gateway/health',
+      },
+      {
+        source: '/v1/:path*',
+        destination: '/api/gateway/v1/:path*',
+      },
+    ];
+  },
   async headers() {
     return [
       {

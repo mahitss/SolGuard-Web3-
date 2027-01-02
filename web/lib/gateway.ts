@@ -18,7 +18,15 @@ let cachedClient: SolGuardClient | null = null;
 let cachedConfigError: ConsoleApiError | null = null;
 let initialized = false;
 
+function isGatewayProxyEnabled(): boolean {
+  const raw = process.env.NEXT_PUBLIC_GATEWAY_PROXY;
+  return typeof raw === 'string' && raw.trim().toLowerCase() === 'true';
+}
+
 function readPublicGatewayUrl(): string | undefined {
+  if (isGatewayProxyEnabled() && typeof window !== 'undefined') {
+    return window.location.origin;
+  }
   const raw = process.env.NEXT_PUBLIC_GATEWAY_URL;
   if (typeof raw !== 'string') {
     return undefined;
