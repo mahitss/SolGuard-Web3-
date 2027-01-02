@@ -12,7 +12,7 @@ const nextConfig: NextConfig = {
             value: [
               "default-src 'self'",
               "script-src 'self' 'unsafe-inline'",
-              "style-src 'self'",
+              "style-src 'self' 'unsafe-inline'",
               "img-src 'self' data:",
               "font-src 'self'",
               "connect-src 'self' http://127.0.0.1:8080 https://solguard-gateway.onrender.com",

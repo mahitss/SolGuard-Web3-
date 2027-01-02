@@ -15,7 +15,8 @@
     "jsx": "react-jsx",
     "incremental": true,
     "paths": {
-      "@solguard/sdk": ["../sdk/src/index.ts"]
+      "@solguard/sdk": ["../sdk/src/index.ts"],
+      "@/*": ["./*"]
     },
     "plugins": [
       {

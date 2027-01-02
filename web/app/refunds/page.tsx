@@ -1,4 +1,3 @@
-import { Footer } from '../../components/Footer';
 import type { Metadata } from 'next';
 
 export const metadata: Metadata = {
@@ -13,15 +12,12 @@ export default function Refunds() {
       aria-label="Refund &amp; Cancellation Policy"
       className="mx-auto w-full max-w-[720px] px-6 py-12"
     >
-      <a
-        href="#main-content"
-        className="sr-only focus:not-sr-only focus:absolute focus:top-4 focus:left-4 focus:z-50 focus:px-4 focus:py-2 focus:bg-[#111111] focus:text-white focus:rounded"
-      >
+      <a href="#main-content" className="sg-skip-link">
         Skip to content
       </a>
       <nav
         aria-label="Breadcrumb"
-        className="mb-4 flex items-center gap-1 text-[11px] text-[#52525b]/70 no-print"
+        className="mb-4 flex items-center gap-1 text-[11px] text-[#52525b]/70"
       >
         <a
           href="/"
@@ -32,54 +28,51 @@ export default function Refunds() {
         <span className="mx-0.5">›</span>
         <span aria-current="page">Refund &amp; Cancellation Policy</span>
       </nav>
-      <h1 id="main-content" className="text-[20px] font-semibold tracking-tight text-[#111111]">
+      <h1 id="main-content" className="sg-text-2xl sg-font-bold mb-4">
         Refund &amp; Cancellation Policy
       </h1>
-      <p className="mt-2 text-[13px] leading-6 text-[#52525b]">Last updated: December 31, 2026</p>
+      <p className="sg-text-sm sg-text-[#52525b] mb-8">Last updated: December 31, 2026</p>
 
-      <section aria-labelledby="section-1" className="mt-8">
-        <h2 id="section-1" className="text-[15px] font-semibold text-[#111111]">
-          1. Test-mode note
-        </h2>
-        <p className="mt-2 text-[14px] leading-7 text-[#52525b]">
+      <section className="mb-8">
+        <h2 className="sg-text-lg sg-font-bold mb-2">1. Test-mode note</h2>
+        <p className="sg-text-sm sg-text-[#334155] leading-7 mb-4">
           SolGuard's paid plans operate in Dodo Payments test mode. Test-mode checkouts are not real
           payments, carry no cash value, and are not eligible for refunds because no funds are
           collected. Live-mode billing is not yet active.
         </p>
       </section>
 
-      <section aria-labelledby="section-2" className="mt-8">
-        <h2 id="section-2" className="text-[15px] font-semibold text-[#111111]">
-          2. Cancellation
-        </h2>
-        <p className="mt-2 text-[14px] leading-7 text-[#52525b]">
+      <section className="mb-8">
+        <h2 className="sg-text-lg sg-font-bold mb-2">2. Cancellation</h2>
+        <p className="sg-text-sm sg-text-[#334155] leading-7 mb-4">
           You may cancel a Pro (preview) subscription at any time. Cancellation takes effect at the
           end of the current billing period, and you keep access until that period ends. Because
           test mode does not collect payment, no prorated refunds apply.
         </p>
       </section>
 
-      <section aria-labelledby="section-3" className="mt-8">
-        <h2 id="section-3" className="text-[15px] font-semibold text-[#111111]">
-          3. Refunds
-        </h2>
-        <p className="mt-2 text-[14px] leading-7 text-[#52525b]">
+      <section className="mb-8">
+        <h2 className="sg-text-lg sg-font-bold mb-2">3. Refunds</h2>
+        <p className="sg-text-sm sg-text-[#334155] leading-7 mb-4">
           No real charges are processed in test mode, so there is nothing to refund. If live-mode
           billing is enabled in the future, refund requests will be reviewed case by case. Contact:
-          support@solguard-web.vercel.app.
+          <a href="/contact" className="text-[#111111] underline hover:text-[#111111]">
+            support@solguard-web.vercel.app
+          </a>
+          .
         </p>
       </section>
 
-      <section aria-labelledby="section-4" className="mt-8">
-        <h2 id="section-4" className="text-[15px] font-semibold text-[#111111]">
-          4. Contact
-        </h2>
-        <p className="mt-2 text-[14px] leading-7 text-[#52525b]">
-          Billing questions: support@solguard-web.vercel.app.
+      <section className="mb-8">
+        <h2 className="sg-text-lg sg-font-bold mb-2">4. Contact</h2>
+        <p className="sg-text-sm sg-text-[#334155] leading-7 mb-4">
+          Billing questions:
+          <a href="/contact" className="text-[#111111] underline hover:text-[#111111]">
+            support@solguard-web.vercel.app
+          </a>
+          .
         </p>
       </section>
-
-      <Footer />
     </main>
   );
 }
